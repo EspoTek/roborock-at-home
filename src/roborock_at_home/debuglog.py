@@ -44,10 +44,11 @@ from .config import atomic_write
 #: Size at which the log is rotated. At one status change every two seconds
 #: from two robots (far more than a docked robot produces) this is days.
 MAX_BYTES = 50 * 2**20
-#: The library log: a read every two seconds is a few kB of it, so it is
-#: allowed far more room. Shitbox has tens of GB free.
+#: The library log: measured at about 410 kB a minute with two robots read
+#: every two seconds (590 MB a day), so 31 files of 100 MB hold about five
+#: days, long enough to look back at a problem noticed a few days late.
 LIBRARY_MAX_BYTES = 100 * 2**20
-LIBRARY_BACKUPS = 4
+LIBRARY_BACKUPS = 30
 #: Loggers whose DEBUG output goes to the library log.
 LIBRARY_LOGGERS = ("roborock", "roborock_at_home")
 #: Lines wait this long in memory before they are written, so a burst of

@@ -314,7 +314,8 @@ the newest clean record) and records each when it changes. Beside that, the
 full DEBUG log of python-roborock and of this app (every message to and from
 a robot) goes to a separate text file. It stays on across restarts until
 turned off. The event log is rotated at 50 MB (at most 100 MB), the library
-log at 100 MB with four old files kept (at most 500 MB).
+log at 100 MB with 30 old files kept (at most 3.1 GB, about five days with two
+robots).
 
 ### `GET /api/debug?limit=200`   (scope `read`)
 
