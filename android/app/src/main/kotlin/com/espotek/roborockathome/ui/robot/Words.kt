@@ -46,6 +46,12 @@ internal fun actionsFor(robot: Robot): List<RobotAction> {
 /** The main button while rooms are picked: "Clean 1 room", "Clean 3 rooms". */
 internal fun cleanRoomsLabel(count: Int): String = if (count == 1) "Clean 1 room" else "Clean $count rooms"
 
+/** The main button while drawing, until a loop has made a zone. */
+internal const val DRAW_A_ZONE = "Draw round the area to clean"
+
+/** The main button while drawing, once there is a zone. */
+internal const val CLEAN_HERE = "Clean here"
+
 /** What [robot] is doing in a word or two, as the switcher says it to TalkBack: the page's `actWord`. */
 internal fun activityWord(robot: Robot): String =
     if (robot.activity == Activity.Docked && robot.charging == true) {

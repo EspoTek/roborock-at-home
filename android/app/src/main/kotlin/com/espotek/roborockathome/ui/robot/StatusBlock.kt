@@ -32,6 +32,7 @@ import com.espotek.roborockathome.core.model.Activity
 import com.espotek.roborockathome.core.model.Robot
 import com.espotek.roborockathome.core.model.RobotLink
 import com.espotek.roborockathome.ui.common.IconOnlyButton
+import com.espotek.roborockathome.ui.common.IconToggleButton
 import com.espotek.roborockathome.ui.common.TimeWords
 import com.espotek.roborockathome.ui.common.WarningText
 import com.espotek.roborockathome.ui.theme.Glyph
@@ -89,10 +90,18 @@ internal fun StatusBlock(robot: Robot, words: TimeWords, tools: @Composable () -
     }
 }
 
-/** Zoom out, zoom in and recentre, 48 dp each, for the plan above. */
+/** Draw a zone, zoom out, zoom in and recentre, 48 dp each, for the plan above. Drawing stays on until pressed again. */
 @Composable
-internal fun MapTools(enabled: Boolean, onZoomOut: () -> Unit, onZoomIn: () -> Unit, onRecentre: () -> Unit) {
+internal fun MapTools(
+    enabled: Boolean,
+    drawing: Boolean,
+    onDraw: (Boolean) -> Unit,
+    onZoomOut: () -> Unit,
+    onZoomIn: () -> Unit,
+    onRecentre: () -> Unit,
+) {
     Row {
+        IconToggleButton(Glyph.Lasso, contentDescription = "Draw a zone to clean", on = drawing, onToggle = onDraw, enabled = enabled)
         IconOnlyButton(Glyph.Minus, contentDescription = "Zoom out", onClick = onZoomOut, enabled = enabled)
         IconOnlyButton(Glyph.Plus, contentDescription = "Zoom in", onClick = onZoomIn, enabled = enabled)
         IconOnlyButton(Glyph.Recentre, contentDescription = "Recentre the map", onClick = onRecentre, enabled = enabled)

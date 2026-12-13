@@ -1,5 +1,8 @@
 package com.espotek.roborockathome.core.api
 
+import com.espotek.roborockathome.core.map.FloorPlan
+import com.espotek.roborockathome.core.map.ZONE_MAX
+import com.espotek.roborockathome.core.map.fitZones
 import com.espotek.roborockathome.core.model.ActionType
 import com.espotek.roborockathome.core.model.Activity
 import com.espotek.roborockathome.core.model.Command
@@ -12,6 +15,9 @@ import com.espotek.roborockathome.core.model.TokenScope
 import com.espotek.roborockathome.core.state.Home
 import com.espotek.roborockathome.core.state.HomeStore
 import com.espotek.roborockathome.core.state.Link
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
@@ -108,6 +114,28 @@ class DemoServerTest {
             assertTrue(grown.paths.getValue("downstairs").rev > first.rev)
             assertEquals(Activity.Cleaning, grown.robots.single { it.id == "downstairs" }.activity)
             assertEquals(Link.Live, store.home.value.link)
+        }
+    }
+
+    @Test
+    fun aZoneDrawnOnThePlanIsCleaned() = live {
+        signIn()
+        val robot = api.robot("upstairs")
+        val map = robot.map!!
+        val plan = FloorPlan(map.w, map.h, api.mapBin(robot.id, map.rev))
+        // A loop round the middle of the Landing and a little of the rooms either side, as a finger draws it.
+        val landing = map.rooms.getValue(19)
+        val loop = DoubleArray(64) { i ->
+            val a = 2 * PI * (i / 2) / 32
+            if (i % 2 == 0) landing.cx + 40 * cos(a) else landing.cy + 30 * sin(a)
+        }
+        val zones = fitZones(plan, loop)
+        assertTrue(zones.size in 1..ZONE_MAX)
+        withStore { store ->
+            store.until { it.link == Link.Live && it.session != null }
+            api.command(robot.id, Command.CleanZones(zones.map { listOf(it.x0, it.y0, it.x1, it.y1) }, 2))
+            val cleaning = store.until { home -> home.robots.single { it.id == robot.id }.stateLabel == "Cleaning a zone" }
+            assertEquals(Activity.Cleaning, cleaning.robots.single { it.id == robot.id }.activity)
         }
     }
 

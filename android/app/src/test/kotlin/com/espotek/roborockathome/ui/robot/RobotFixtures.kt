@@ -13,6 +13,9 @@ import com.espotek.roborockathome.core.state.Home
 import com.espotek.roborockathome.core.state.HomeStore
 import com.espotek.roborockathome.fixtures.Fixtures
 import com.espotek.roborockathome.ui.shell.Shell
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** The Robot screen as people see it, in the shell with its bottom bar and messages. */
 @Composable
@@ -42,4 +45,34 @@ internal fun SemanticsNodeInteractionsProvider.roomOnScreen(robot: Robot, id: In
     val view = PlanFrame(node.size.width / d, node.size.height / d, map.w, map.h).fitted()
     val g = map.rooms.getValue(id)
     return Offset(((g.cx * view.scale + view.tx) * d).toFloat(), ((g.cy * view.scale + view.ty) * d).toFloat())
+}
+
+/** The toggle that turns drawing a zone on and off. */
+const val DRAW = "Draw a zone to clean"
+
+/** A loop of [n] points round the middle of [robot]'s room [id] on the fitted plan, [rx] by [ry] px, in px from the plan's corner. */
+internal fun SemanticsNodeInteractionsProvider.loopRound(robot: Robot, id: Int, rx: Float, ry: Float, n: Int = 24): List<Offset> {
+    val c = roomOnScreen(robot, id)
+    return List(n) { k ->
+        val a = 2 * PI * k / n
+        Offset(c.x + rx * cos(a).toFloat(), c.y + ry * sin(a).toFloat())
+    }
+}
+
+/** Draws through [points] on the plan with one finger, and lifts it unless [lift] is false. */
+internal fun SemanticsNodeInteractionsProvider.drawOnPlan(points: List<Offset>, lift: Boolean = true) {
+    onNodeWithContentDescription(PLAN).performTouchInput {
+        down(points[0])
+        for (p in points.drop(1)) moveTo(p)
+        if (lift) up()
+    }
+}
+
+/** [points] on the fitted plan of [robot], in px from its corner, as map pixels: x0, y0, x1, ... */
+internal fun SemanticsNodeInteractionsProvider.onMap(robot: Robot, points: List<Offset>): DoubleArray {
+    val node = onNodeWithContentDescription(PLAN).fetchSemanticsNode()
+    val d = node.layoutInfo.density.density.toDouble()
+    val map = checkNotNull(robot.map)
+    val view = PlanFrame(node.size.width / d, node.size.height / d, map.w, map.h).fitted()
+    return points.flatMap { listOf(view.mapX(it.x / d), view.mapY(it.y / d)) }.toDoubleArray()
 }

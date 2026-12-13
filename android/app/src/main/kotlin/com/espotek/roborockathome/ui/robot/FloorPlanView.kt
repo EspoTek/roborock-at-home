@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -70,6 +71,8 @@ import com.espotek.roborockathome.core.model.RobotMap
 import com.espotek.roborockathome.core.model.RobotPath
 import com.espotek.roborockathome.core.state.Plan
 import com.espotek.roborockathome.ui.common.LoadingLine
+import com.espotek.roborockathome.ui.common.LocalMessages
+import com.espotek.roborockathome.ui.common.Messages
 import com.espotek.roborockathome.ui.common.RoomColours
 import com.espotek.roborockathome.ui.common.TimeWords
 import com.espotek.roborockathome.ui.theme.Glyph
@@ -86,8 +89,10 @@ import kotlin.math.sqrt
  * [robot]'s floor plan, edge to edge in its own window: the plan in its room colours with the
  * [selected] rooms picked out, the job's [path], no-go zones and virtual walls, the room names that
  * fit, the dock, and the robot with its heading, or the last-seen pin while its position is old.
- * A tap on a room hands it to [onPick]; drags and pinches are [planGestures]'s. [plan] is the plan
- * for the robot's current map, or null while it is on its way; [colours] is null only then.
+ * A tap on a room hands it to [onPick]; drags and pinches are [planGestures]'s. While [zone] is
+ * drawing, a finger draws on the plan instead, and the zones and the loop they came from show over
+ * it. [plan] is the plan for the robot's current map, or null while it is on its way; [colours] is
+ * null only then.
  */
 @Composable
 internal fun FloorPlanArea(
@@ -99,6 +104,7 @@ internal fun FloorPlanArea(
     state: PlanState,
     page: NestedScrollDispatcher,
     words: TimeWords,
+    zone: ZoneDraft,
     onPick: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -109,7 +115,7 @@ internal fun FloorPlanArea(
             plan == null -> LoadingLine("Loading the map", Modifier.fillMaxSize().padding(Rah.space.s24))
             else -> PlanCanvas(
                 robot, map, plan, checkNotNull(colours) { "A delivered plan always has its room colours" },
-                selected, path, state, page, words, onPick,
+                selected, path, state, page, words, zone, onPick,
             )
         }
     }
@@ -146,6 +152,7 @@ private fun PlanCanvas(
     state: PlanState,
     page: NestedScrollDispatcher,
     words: TimeWords,
+    zone: ZoneDraft,
     onPick: (Int) -> Unit,
 ) {
     val c = Rah.colors
@@ -201,12 +208,15 @@ private fun PlanCanvas(
             onPick(room)
         }
     }
+    val messages = LocalMessages.current
+    val pen = remember(state, zone, floor, density, messages) { ZonePen(state, zone, floor, density, messages) }
+    val zoneLine = zone.stroke ?: zone.loop
 
     Canvas(
         Modifier
             .fillMaxSize()
             .onSizeChanged { state.window = Size(it.width / density, it.height / density) }
-            .planGestures(state, page) { tap(it) }
+            .planGestures(state, page, pen) { tap(it) }
             .semantics { contentDescription = "Floor plan. Tap a room to select it." },
     ) {
         val v = state.viewOrNull ?: return@Canvas
@@ -228,6 +238,7 @@ private fun PlanCanvas(
                 )
             }
             if (line != null) drawPath(line, trailInk, style = Stroke(1.5.dp.toPx() / s, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            if (zone.drawing) zoneOverlay(zone, zoneLine, c, s)
         }
 
         // The caption is kept inside the window, so a long one at large text is not cut off by its
@@ -297,6 +308,70 @@ private fun trail(points: FloatArray): Path = Path().apply {
         if (i == 0) moveTo(points[0], points[1]) else lineTo(points[i], points[i + 1])
         i += 2
     }
+}
+
+// The page's pen: a finger's px on the plan to map pixels, and a loop with no floor in it said as the page says it.
+private class ZonePen(
+    private val state: PlanState,
+    private val zone: ZoneDraft,
+    private val floor: FloorPlan,
+    private val density: Float,
+    private val messages: Messages,
+) : PlanPen {
+    override val drawing: Boolean get() = zone.drawing
+
+    private fun view() = checkNotNull(state.viewOrNull) { "A finger on the plan means it is on screen" }
+
+    override fun begin(at: Offset) {
+        val v = view()
+        zone.begin(v.mapX(at.x / density.toDouble()), v.mapY(at.y / density.toDouble()))
+    }
+
+    override fun to(at: Offset) {
+        val v = view()
+        zone.to(v.mapX(at.x / density.toDouble()), v.mapY(at.y / density.toDouble()), v.scale)
+    }
+
+    override fun end() = zone.end(floor) { messages.failure(NO_FLOOR_IN_LOOP) }
+
+    override fun drop() = zone.drop()
+}
+
+// The zones the robot will clean, in the accent, and the line they were drawn from: solid while the
+// finger draws it, then faint and dashed with the zones made from it. In map pixels; [s] is px per map pixel.
+private fun DrawScope.zoneOverlay(zone: ZoneDraft, line: DoubleArray?, c: RahColors, s: Float) {
+    val drawn = zone.stroke == null
+    if (drawn) {
+        for (r in zone.zones) {
+            val at = Offset(r.x0.toFloat(), r.y0.toFloat())
+            val size = Size((r.x1 - r.x0).toFloat(), (r.y1 - r.y0).toFloat())
+            drawRect(c.accent.copy(alpha = 0.22f), at, size)
+            drawRect(c.accent, at, size, style = Stroke(2.dp.toPx() / s, join = StrokeJoin.Round))
+        }
+    }
+    if (line == null) return
+    val path = Path().apply {
+        moveTo(line[0].toFloat(), line[1].toFloat())
+        var i = 2
+        while (i + 1 < line.size) {
+            lineTo(line[i].toFloat(), line[i + 1].toFloat())
+            i += 2
+        }
+        // A finished loop is drawn closed, as the zones were fitted to it.
+        if (drawn) close()
+    }
+    val width = 2.dp.toPx() / s
+    val dash = 4.dp.toPx() / s
+    drawPath(
+        path,
+        if (drawn) c.text.copy(alpha = 0.55f) else c.text,
+        style = Stroke(
+            width,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+            pathEffect = if (drawn) PathEffect.dashPathEffect(floatArrayOf(dash, dash)) else null,
+        ),
+    )
 }
 
 // A no-go zone in map pixels: hatched in the attention colour, outlined. [s] is px per map pixel.

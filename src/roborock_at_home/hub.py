@@ -40,6 +40,7 @@ from .config import atomic_write, check_robot_id
 from .debuglog import DebugLog
 from .model import (
     COMMANDS,
+    MAX_ZONES,
     MM_PER_PX,
     Backend,
     Command,
@@ -407,6 +408,8 @@ class Hub:
                     raise RobotError("bad_request", f"Room {room_id} is not on {name}'s map.")
             if not 1 <= command.repeat <= 3:
                 raise RobotError("bad_request", "Repeat is 1, 2 or 3.")
+        elif command.name == "clean_zones":
+            command = replace(command, zones_mm=self._zones_mm(robot, command))
         elif command.name in ("set_fan", "set_water"):
             fan = command.name == "set_fan"
             obs = robot.obs
@@ -423,6 +426,31 @@ class Hub:
         await self._backend.command(robot_id, command)
         if source is not None:
             self.add_history(robot_id, "command", f"{describe(robot, command)}, sent by {source}")
+
+    def _zones_mm(self, robot: Robot, command: Command) -> tuple[tuple[int, int, int, int], ...]:
+        """A clean_zones command's rectangles checked against the robot's map
+        and turned into the robot's millimetres."""
+        name = robot.info.name
+        if not 1 <= len(command.zones) <= MAX_ZONES:
+            raise RobotError("bad_request", f"A zone job has 1 to {MAX_ZONES} zones.")
+        if not 1 <= command.repeat <= 3:
+            raise RobotError("bad_request", "Repeat is 1, 2 or 3.")
+        geom = robot.geom
+        if geom is None:
+            raise RobotError("bad_request", f"{name} has no map yet, so it has no zones to clean.")
+        if geom.origin is None:
+            raise RobotError(
+                "robot_unreachable",
+                f"{name}'s map has not been read since the app was updated. Try again once {name} is online.",
+            )
+        for x0, y0, x1, y1 in command.zones:
+            if not (0 <= x0 < x1 <= geom.width and 0 <= y0 < y1 <= geom.height):
+                raise RobotError(
+                    "bad_request",
+                    f"A zone is x0, y0, x1, y1 with x0 < x1 and y0 < y1, inside {name}'s "
+                    f"{geom.width} x {geom.height} map.",
+                )
+        return tuple(rrmap.rect_to_mm(geom.origin, zone) for zone in command.zones)
 
     # ------------------------------------------------------------------
     # Backend and watchers
@@ -845,6 +873,10 @@ def describe(robot: Robot, command: Command) -> str:
             names = [robot.room_name_or_none(r) or f"room {r}" for r in command.rooms]
             passes = "" if command.repeat == 1 else f", {command.repeat} passes"
             return f"Clean {join_names(names)}{passes}"
+        case "clean_zones":
+            n = len(command.zones)
+            passes = "" if command.repeat == 1 else f", {command.repeat} passes"
+            return f"Clean {'a zone' if n == 1 else f'{n} zones'}{passes}"
         case "set_fan":
             return f"Suction to {command.value}"
         case "set_water":
@@ -972,11 +1004,15 @@ def _geom_to_json(frame: MapFrame) -> dict:
         "charger": None if frame.charger is None else list(frame.charger),
         "no_go": [list(a) for a in frame.no_go],
         "walls": [list(w) for w in frame.walls],
+        "origin": None if frame.origin is None else list(frame.origin),
     }
 
 
 def _geom_from_json(d: dict) -> MapFrame:
     charger = d["charger"]
+    # Absent from a robots.json written before zone cleaning; the robot's next
+    # map (read as soon as it is online) fills it in.
+    origin = d["origin"] if "origin" in d else None
     return MapFrame(
         width=d["width"],
         height=d["height"],
@@ -986,6 +1022,7 @@ def _geom_from_json(d: dict) -> MapFrame:
         charger=None if charger is None else (charger[0], charger[1]),
         no_go=tuple(tuple(a) for a in d["no_go"]),
         walls=tuple((w[0], w[1], w[2], w[3]) for w in d["walls"]),
+        origin=None if origin is None else (origin[0], origin[1]),
     )
 
 

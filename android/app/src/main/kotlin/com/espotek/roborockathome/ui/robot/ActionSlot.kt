@@ -36,6 +36,7 @@ import kotlin.math.max
 internal class RobotControls(
     private val actions: Map<RobotAction, Runner>,
     val cleanRooms: Runner,
+    val cleanZone: Runner,
     val locate: Runner,
     val fan: Runner,
     val water: Runner,
@@ -50,39 +51,58 @@ internal class RobotControls(
 internal fun rememberRobotControls(): RobotControls {
     val actions = RobotAction.entries.associateWith { rememberRunner() }
     val cleanRooms = rememberRunner()
+    val cleanZone = rememberRunner()
     val locate = rememberRunner()
     val fan = rememberRunner()
     val water = rememberRunner()
-    return remember { RobotControls(actions, cleanRooms, locate, fan, water) }
+    return remember { RobotControls(actions, cleanRooms, cleanZone, locate, fan, water) }
 }
 
 /**
  * The strip above the bottom bar with what [robot] can be told to do, outside the scrolling page.
- * With no rooms [picked]: the actions for what it is doing, the main one filled. With rooms picked:
- * Clear, "Clean N rooms" and the passes, laid out for the longest label this robot can show, so
- * nothing moves while rooms are picked. A robot that does not answer and has no rooms picked has
- * nothing to offer, and the strip is not there.
+ * With no rooms [picked] and no [zone] being drawn: the actions for what it is doing, the main one
+ * filled. With rooms picked: Clear, "Clean N rooms" and the passes, laid out for the longest label
+ * this robot can show, so nothing moves while rooms are picked. While a zone is being drawn: Stop
+ * drawing, "Clean here" once there is a zone to clean, and the passes. A robot that does not answer
+ * and has nothing picked or drawn has nothing to offer, and the strip is not there.
  */
 @Composable
 internal fun ActionSlot(
     robot: Robot,
     picked: List<Int>,
+    zone: ZoneDraft,
     passes: Int,
     controls: RobotControls,
     onAction: (RobotAction) -> Unit,
     onClear: () -> Unit,
     onPasses: (Int) -> Unit,
     onCleanRooms: () -> Unit,
+    onStopDrawing: () -> Unit,
+    onCleanZone: () -> Unit,
 ) {
     val actions = actionsFor(robot)
-    if (picked.isEmpty() && actions.isEmpty()) return
+    if (picked.isEmpty() && !zone.drawing && actions.isEmpty()) return
     Column(Modifier.fillMaxWidth().background(Rah.colors.surface)) {
         Hairline()
         Box(Modifier.padding(horizontal = Rah.space.gutter, vertical = Rah.space.s8)) {
-            if (picked.isEmpty()) {
-                ActionRow(actions, controls, onAction)
-            } else {
-                DraftRow(robot, picked.size, passes, controls.cleanRooms, onClear, onPasses, onCleanRooms)
+            when {
+                zone.drawing -> DraftRow(
+                    robot,
+                    clearLabel = "Stop drawing",
+                    label = if (zone.zones.isEmpty()) DRAW_A_ZONE else CLEAN_HERE,
+                    longest = listOf(DRAW_A_ZONE, CLEAN_HERE),
+                    ready = zone.zones.isNotEmpty(),
+                    passes, controls.cleanZone, onStopDrawing, onPasses, onCleanZone,
+                )
+                picked.isNotEmpty() -> DraftRow(
+                    robot,
+                    clearLabel = "Clear the selection",
+                    label = cleanRoomsLabel(picked.size),
+                    longest = listOf(cleanRoomsLabel(robot.rooms.size)),
+                    ready = true,
+                    passes, controls.cleanRooms, onClear, onPasses, onCleanRooms,
+                )
+                else -> ActionRow(actions, controls, onAction)
             }
         }
     }
@@ -129,35 +149,39 @@ private fun ActionRow(actions: List<RobotAction>, controls: RobotControls, onAct
 
 // Clear, the main button and the passes on one row, the main button's label wrapping there if it
 // has to, as long as no word of it has to break; otherwise the main button gets a row of its own
-// above the other two. The row is as tall as the longest "Clean N rooms" this robot can show needs,
-// so nothing moves while rooms are picked.
+// above the other two. The row is laid out for the [longest] labels the main button can show here
+// (the longest "Clean N rooms" this robot can show, or the zone's two), so nothing moves while
+// rooms are picked or a zone is drawn. The main button works once the draft is [ready].
 @Composable
 private fun DraftRow(
     robot: Robot,
-    count: Int,
+    clearLabel: String,
+    label: String,
+    longest: List<String>,
+    ready: Boolean,
     passes: Int,
     runner: Runner,
     onClear: () -> Unit,
     onPasses: (Int) -> Unit,
-    onCleanRooms: () -> Unit,
+    onClean: () -> Unit,
 ) {
     val off = robot.unreachable
     SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
         val width = constraints.maxWidth
         val gap = Rah.space.s8.roundToPx()
         val clear = subcompose("clear") {
-            IconOnlyButton(Glyph.Close, contentDescription = "Clear the selection", onClick = onClear)
+            IconOnlyButton(Glyph.Close, contentDescription = clearLabel, onClick = onClear)
         }.single().measure(Constraints())
         val selector = subcompose("passes") { PassSelector(passes, onPasses) }.single().measure(Constraints(maxWidth = width))
-        val longest = subcompose("probe") {
-            Box(Modifier.clearAndSetSemantics {}) { PrimaryButton(cleanRoomsLabel(robot.rooms.size), {}) }
-        }.single()
+        val probes = subcompose("probe") {
+            for (l in longest) Box(Modifier.clearAndSetSemantics {}) { PrimaryButton(l, {}) }
+        }
         val beside = width - clear.width - selector.width - 2 * gap
-        val oneRow = longest.minIntrinsicWidth(Constraints.Infinity) <= beside
+        val oneRow = probes.all { it.minIntrinsicWidth(Constraints.Infinity) <= beside }
         val mainWidth = if (oneRow) beside else width
-        val tallest = longest.measure(Constraints.fixedWidth(mainWidth)).height
+        val tallest = probes.maxOf { it.measure(Constraints.fixedWidth(mainWidth)).height }
         val main = subcompose("main") {
-            PrimaryButton(cleanRoomsLabel(count), onCleanRooms, enabled = !off, busy = runner.busy)
+            PrimaryButton(label, onClean, enabled = !off && ready, busy = runner.busy)
         }.single().measure(Constraints(minWidth = mainWidth, maxWidth = mainWidth, minHeight = tallest))
         if (oneRow) {
             val height = maxOf(clear.height, main.height, selector.height)

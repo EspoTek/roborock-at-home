@@ -60,7 +60,8 @@ private const val LEVEL_CONFIRM_MS = 10_000L
  * The screen people open the app for: the chosen robot's floor plan, its status, its rooms and
  * levels, and what it can be told to do. It shows [home] and acts through [store]. The robot chosen,
  * and the rooms picked on each robot, survive rotation and the process being killed; if the chosen
- * robot goes away, the first one is chosen.
+ * robot goes away, the first one is chosen. A zone being drawn belongs to the robot on screen and
+ * goes when another is chosen, as on the page.
  */
 @Composable
 fun RobotScreen(home: Home, store: HomeStore) {
@@ -111,12 +112,26 @@ private fun RobotPage(
     val colours = rememberRoomColours(home, robot)
     val plan = robot.map?.let { map -> home.plans[robot.id]?.takeIf { it.rev == map.rev } }
     val picked = draft.roomsOf(robot)
+    val zone = rememberZoneDraft()
     val off = robot.unreachable
     val id = robot.id
 
-    fun toggle(room: Int) = editDraft { d ->
-        val now = d.roomsOf(robot).toSet()
-        d.copy(rooms = if (room in now) now - room else now + room)
+    // Picking a room leaves drawing, and starting to draw lets the picked rooms go.
+    fun toggle(room: Int) {
+        if (zone.drawing) zone.stop()
+        editDraft { d ->
+            val now = d.roomsOf(robot).toSet()
+            d.copy(rooms = if (room in now) now - room else now + room)
+        }
+    }
+
+    fun draw(on: Boolean) {
+        if (on) {
+            zone.start()
+            editDraft { it.copy(rooms = emptySet()) }
+        } else {
+            zone.stop()
+        }
     }
 
     fun reportedLevel(level: (Robot) -> String?): () -> String? = { latest.value.robots.firstOrNull { it.id == id }?.let(level) }
@@ -152,7 +167,7 @@ private fun RobotPage(
                 )
             }
             FloorPlanArea(
-                robot, plan, colours, picked.toSet(), home.paths[id], planState, page, words,
+                robot, plan, colours, picked.toSet(), home.paths[id], planState, page, words, zone,
                 onPick = ::toggle,
                 modifier = Modifier.fillMaxWidth().height(planHeightDp(LocalConfiguration.current.screenHeightDp).dp),
             )
@@ -162,6 +177,8 @@ private fun RobotPage(
                 tools = {
                     MapTools(
                         enabled = plan != null,
+                        drawing = zone.drawing,
+                        onDraw = ::draw,
                         onZoomOut = { planState.zoomBy(1 / ZOOM_STEP) },
                         onZoomIn = { planState.zoomBy(ZOOM_STEP) },
                         onRecentre = planState::recentre,
@@ -216,6 +233,7 @@ private fun RobotPage(
         ActionSlot(
             robot,
             picked,
+            zone,
             draft.passes,
             controls,
             onAction = { action -> controls.runner(action).launch { store.api.command(id, action.command) } },
@@ -227,6 +245,19 @@ private fun RobotPage(
                     store.api.command(id, command)
                     // The server took the job, so the draft it was made from is done with.
                     editDraft { Draft.Empty }
+                }
+            },
+            onStopDrawing = {
+                zone.stop()
+                editDraft { it.copy(passes = 1) }
+            },
+            onCleanZone = {
+                val command = Command.CleanZones(zone.zones.map { listOf(it.x0, it.y0, it.x1, it.y1) }, draft.passes)
+                controls.cleanZone.launch {
+                    store.api.command(id, command)
+                    // As with rooms: the zone it was made from is done with, and the passes go back to one.
+                    zone.stop()
+                    editDraft { it.copy(passes = 1) }
                 }
             },
         )

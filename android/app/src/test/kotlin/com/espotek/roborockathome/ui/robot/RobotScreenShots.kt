@@ -15,6 +15,10 @@ import com.espotek.roborockathome.core.state.HomeStore
 import com.espotek.roborockathome.fixtures.Fixtures
 import com.espotek.roborockathome.shots.ShotSize
 import com.espotek.roborockathome.shots.shot
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -104,6 +108,26 @@ class RobotScreenShots {
         choose("Garage")
         onNodeWithText("Show on map").performClick()
     }
+    // Drawing a zone: on with nothing drawn yet; a finger part of the way round; a loop let go, with the
+    // zones made from it; sending them; and a loop with no floor inside.
+    @Test fun zoneDrawing() = robot("robot-zone-drawing", Fixtures.groundFloorHome) {
+        onNodeWithContentDescription(DRAW).performClick()
+    }
+    @Test fun zoneStroke() = robot("robot-zone-stroke", Fixtures.groundFloorHome) {
+        onNodeWithContentDescription(DRAW).performClick()
+        drawOnPlan(zoneLoop().take(17), lift = false)
+    }
+    @Test fun zoneDrawn() = robot("robot-zone-drawn", Fixtures.groundFloorHome) { drawZone() }
+    @Test fun zoneDrawnSmall() = robot("robot-zone-drawn", Fixtures.groundFloorHome, ShotSize.SmallPhone) { drawZone() }
+    @Test fun zoneDrawnLarge() = robot("robot-zone-drawn", Fixtures.groundFloorHome, fontScale = 2f) { drawZone() }
+    @Test fun zoneSending() = robot("robot-zone-sending", Fixtures.groundFloorHome) {
+        drawZone()
+        onNodeWithText(CLEAN_HERE).performClick()
+    }
+    @Test fun zoneNoFloor() = robot("robot-zone-no-floor", Fixtures.groundFloorHome) {
+        onNodeWithContentDescription(DRAW).performClick()
+        drawOnPlan(listOf(Offset(4f, 4f), Offset(30f, 4f), Offset(30f, 20f), Offset(4f, 20f)))
+    }
     @Test fun planOnItsWay() = robot("robot-plan-loading", Fixtures.demo.copy(plans = emptyMap()))
     @Test fun noMapYet() = robot("robot-no-map", Fixtures.demo.copy(robots = listOf(Fixtures.downstairsDocked.copy(map = null, pos = null)) + Fixtures.demo.robots.drop(1)))
     @Test fun notLinked() = robot("robot-not-linked", Fixtures.notLinked)
@@ -111,6 +135,25 @@ class RobotScreenShots {
         "robot-none-found",
         Fixtures.notLinked.copy(app = Fixtures.notLinked.app!!.copy(account = Account(linked = true, email = "anna@example.com", problem = null))),
     )
+
+    // A wobbly loop across the Living room, the Kitchen and the walls between them, as a finger draws it.
+    private fun ComposeUiTest.zoneLoop(): List<Offset> {
+        val a = roomOnScreen(Fixtures.groundFloor, 17)
+        val b = roomOnScreen(Fixtures.groundFloor, 19)
+        val c = (a + b) / 2f
+        val rx = abs(b.x - a.x) / 2 + 70f
+        val ry = abs(b.y - a.y) / 2 + 140f
+        return List(40) { k ->
+            val t = 2 * PI * k / 40
+            val r = 1 + 0.1 * sin(5 * t)
+            Offset(c.x + (rx * r * cos(t)).toFloat(), c.y + (ry * r * sin(t)).toFloat())
+        }
+    }
+
+    private fun ComposeUiTest.drawZone() {
+        onNodeWithContentDescription(DRAW).performClick()
+        drawOnPlan(zoneLoop())
+    }
 
     private fun robot(
         name: String,

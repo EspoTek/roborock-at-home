@@ -207,6 +207,10 @@ class _Geo:
             round(((self.height - 0.5) - y + self.top) * 50),
         )
 
+    def from_mm(self, x: float, y: float) -> tuple[float, float]:
+        """The robot's mm to image pixels: what a zone clean arrives in."""
+        return (x / 50 + 0.5 - self.left, (self.height - 0.5) + self.top - y / 50)
+
 
 @dataclass(frozen=True, slots=True)
 class _Plan:
@@ -221,6 +225,10 @@ class _Plan:
     charger_mm: tuple[int, int, int]
     no_go_mm: tuple[tuple[int, ...], ...]
     walls_mm: tuple[tuple[int, ...], ...]
+
+    def areas(self, rooms: list[int]) -> list[tuple[int, _Rect]]:
+        """Whole rooms, as `_job` takes them."""
+        return [(rid, self.inner[rid]) for rid in rooms]
 
 
 def _build_plan(spec: _PlanSpec) -> _Plan:
@@ -404,9 +412,9 @@ def _travel(plan: _Plan, src: int, dst: int) -> list[_Wp]:
     return out
 
 
-def _lanes(plan: _Plan, rid: int, x: float, y: float) -> list[_Wp]:
-    """Back and forth across the room, starting from the corner nearest (x, y)."""
-    r = plan.inner[rid]
+def _lanes(r: _Rect, rid: int, x: float, y: float) -> list[_Wp]:
+    """Back and forth across `r`, a part of room `rid` (or all of it), starting
+    from the corner nearest (x, y)."""
     n = int((r.y1 - r.y0) // LANE_PX)
     ys = [r.y0 + k * LANE_PX for k in range(n + 1)]
     if r.y1 - ys[-1] > 1:
@@ -422,24 +430,43 @@ def _lanes(plan: _Plan, rid: int, x: float, y: float) -> list[_Wp]:
     return out
 
 
-def _job(plan: _Plan, src: int, x: float, y: float, rooms: list[int], repeat: int) -> tuple[list[_Wp], int]:
-    """Clean `rooms` (nearest first), each `repeat` times, then go home.
-    Returns the waypoints and the index where the way home starts."""
+def _job(
+    plan: _Plan, src: int, x: float, y: float, areas: list[tuple[int, _Rect]], repeat: int
+) -> tuple[list[_Wp], int]:
+    """Clean `areas`, each a room and the part of it to clean (nearest room
+    first), each `repeat` times, then go home. Returns the waypoints and the
+    index where the way home starts."""
     route: list[_Wp] = []
-    todo = list(rooms)
+    todo = list(areas)
     here = src
     while todo:
         came = _hops(plan, here)
-        nxt = min(todo, key=lambda rid: len(_chain(came, rid)))
+        nxt = min(todo, key=lambda area: len(_chain(came, area[0])))
         todo.remove(nxt)
-        route += _travel(plan, here, nxt)
+        rid, rect = nxt
+        route += _travel(plan, here, rid)
         for _ in range(repeat):
             px, py = (route[-1].x, route[-1].y) if route else (x, y)
-            route += _lanes(plan, nxt, px, py)
-        here = nxt
+            route += _lanes(rect, rid, px, py)
+        here = rid
     home = len(route)
     route += _home(plan, here)
     return route, home
+
+
+def _zone_areas(plan: _Plan, zones_mm: tuple[tuple[int, int, int, int], ...]) -> list[tuple[int, _Rect]]:
+    """The parts of the rooms a zone job covers: each zone, in the robot's mm,
+    cut by each room's floor (a rectangle, so a straight line inside the cut
+    stays inside the room)."""
+    areas: list[tuple[int, _Rect]] = []
+    for x0, y0, x1, y1 in zones_mm:
+        ax, ay = plan.geo.from_mm(x0, y1)  # y is up in mm, down in pixels
+        bx, by = plan.geo.from_mm(x1, y0)
+        for rid, r in plan.inner.items():
+            cut = _Rect(max(ax, r.x0), max(ay, r.y0), min(bx, r.x1), min(by, r.y1))
+            if cut.x1 - cut.x0 >= 1 and cut.y1 - cut.y0 >= 1:
+                areas.append((rid, cut))
+    return areas
 
 
 def _home(plan: _Plan, src: int) -> list[_Wp]:
@@ -462,7 +489,7 @@ class _Robot:
     angle: int = 0
     room: int = 0  # the room the robot is in, or whose side of a door it last reached
     mode: str = "docked"  # docked, idle, running, paused, error
-    whole_home: bool = True
+    job: str = "home"  # what the current or last job cleans: home, rooms, zone
     route: list[_Wp] = field(default_factory=list)
     next_wp: int = 0
     home_from: int = 0  # route index where the way back to the dock starts
@@ -502,11 +529,11 @@ class _Robot:
             return [wp], wp.room, wp.x, wp.y
         return [], self.room, self.x, self.y
 
-    def begin_job(self, rooms: list[int], repeat: int, whole_home: bool) -> None:
+    def begin_job(self, areas: list[tuple[int, _Rect]], repeat: int, job: str) -> None:
         lead, room, x, y = self._start_point()
-        route, home = _job(self.plan, room, x, y, rooms, repeat)
+        route, home = _job(self.plan, room, x, y, areas, repeat)
         self.route, self.next_wp, self.home_from = lead + route, 0, len(lead) + home
-        self.whole_home = whole_home
+        self.job = job
         self.mode, self.error = "running", None
         self.clean_m2 = self.clean_s = 0.0
         self.path = list(self.plan.geo.to_mm(self.x, self.y))
@@ -562,7 +589,7 @@ class _Robot:
             label = "Charging" if self.battery < 100 else "Fully charged"
         else:
             label = {
-                "cleaning": "Cleaning" if self.whole_home else "Cleaning rooms",
+                "cleaning": {"home": "Cleaning", "rooms": "Cleaning rooms", "zone": "Cleaning a zone"}[self.job],
                 "returning": "Returning to the dock",
                 "paused": "Paused",
                 "idle": "Battery low" if self.battery < 10 else "Idle",
@@ -638,11 +665,11 @@ def _make_robots() -> list[_Robot]:
 
     # 2: part of the way through cleaning the whole home.
     two.battery = 96.0
-    two.begin_job(every(two), 1, whole_home=True)
+    two.begin_job(two.plan.areas(every(two)), 1, "home")
     _fast_forward(two, int(len(two.route) * 0.45))
 
     # 3: stuck in the middle of its second room with a jammed brush.
-    three.begin_job(every(three), 1, whole_home=True)
+    three.begin_job(three.plan.areas(every(three)), 1, "home")
     cleaning = [i for i, wp in enumerate(three.route) if wp.cleaning]
     rooms_in_order = list(dict.fromkeys(three.route[i].room for i in cleaning))
     lanes = [i for i in cleaning if three.route[i].room == rooms_in_order[1]]
@@ -654,7 +681,7 @@ def _make_robots() -> list[_Robot]:
     # 4: gave up cleaning far from the dock, battery nearly flat.
     hops = _hops(four.plan, four.plan.dock_room)
     far = max(every(four), key=lambda rid: len(_chain(hops, rid)))
-    four.begin_job([far], 1, whole_home=False)
+    four.begin_job(four.plan.areas([far]), 1, "rooms")
     lanes = [i for i, wp in enumerate(four.route) if wp.cleaning]
     _fast_forward(four, lanes[(len(lanes) // 3) & ~1] + 1)
     _halfway_along(four)
@@ -725,7 +752,7 @@ class DemoBackend(Backend):
                 if robot.mode in ("paused", "error") and robot.route:
                     robot.mode, robot.error = "running", None
                 elif robot.activity != "cleaning":
-                    robot.begin_job([r.id for r in robot.plan.rooms], 1, whole_home=True)
+                    robot.begin_job(robot.plan.areas([r.id for r in robot.plan.rooms]), 1, "home")
             case "clean_rooms":
                 known = {r.id for r in robot.plan.rooms}
                 if not cmd.rooms:
@@ -735,7 +762,16 @@ class DemoBackend(Backend):
                     raise RobotError("bad_request", f"{name} has no room {unknown[0]}")
                 if not 1 <= cmd.repeat <= 3:
                     raise RobotError("bad_request", f"repeat must be 1 to 3, not {cmd.repeat}")
-                robot.begin_job(list(dict.fromkeys(cmd.rooms)), cmd.repeat, whole_home=False)
+                robot.begin_job(robot.plan.areas(list(dict.fromkeys(cmd.rooms))), cmd.repeat, "rooms")
+            case "clean_zones":
+                if not cmd.zones_mm:
+                    raise RobotError("bad_request", "clean_zones needs at least one zone")
+                if not 1 <= cmd.repeat <= 3:
+                    raise RobotError("bad_request", f"repeat must be 1 to 3, not {cmd.repeat}")
+                areas = _zone_areas(robot.plan, cmd.zones_mm)
+                if not areas:
+                    raise RobotError("rejected", f"{name} cannot reach any floor in that zone")
+                robot.begin_job(areas, cmd.repeat, "zone")
             case "pause":
                 if robot.mode != "running":
                     raise RobotError("rejected", f"{name} is not cleaning or returning")

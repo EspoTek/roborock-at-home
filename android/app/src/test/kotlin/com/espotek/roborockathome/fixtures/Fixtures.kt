@@ -38,6 +38,7 @@ import kotlinx.serialization.json.buildJsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 
@@ -265,19 +266,21 @@ object Fixtures {
                 put("message", message)
             }
         }.toString()
-        return HomeStore(RoborockApi(SERVER_URL, NoSession(), answering(status, body), Inline), CoroutineScope(Nowhere))
+        return HomeStore(RoborockApi(SERVER_URL, NoSession(), answering(status, body, ArrayList()), Inline), CoroutineScope(Nowhere))
     }
 
     /**
-     * A store whose every request is accepted at once, as the server answers `{"ok": true}`. Like
-     * [store] it is never started, so the home only changes when a test changes it.
+     * A store whose every request is accepted at once, as the server answers `{"ok": true}`, and
+     * goes into [sent]. Like [store] it is never started, so the home only changes when a test
+     * changes it.
      */
-    fun acceptingStore(): HomeStore =
-        HomeStore(RoborockApi(SERVER_URL, NoSession(), answering(200, """{"ok":true}"""), Inline), CoroutineScope(Inline))
+    fun acceptingStore(sent: MutableList<Request> = ArrayList()): HomeStore =
+        HomeStore(RoborockApi(SERVER_URL, NoSession(), answering(200, """{"ok":true}""", sent), Inline), CoroutineScope(Inline))
 
-    // A client that answers every request with [status] and the JSON [body].
-    private fun answering(status: Int, body: String): OkHttpClient = OkHttpClient.Builder()
+    // A client that answers every request with [status] and the JSON [body], keeping each request in [sent].
+    private fun answering(status: Int, body: String, sent: MutableList<Request>): OkHttpClient = OkHttpClient.Builder()
         .addInterceptor { chain ->
+            sent += chain.request()
             Response.Builder()
                 .request(chain.request())
                 .protocol(Protocol.HTTP_1_1)

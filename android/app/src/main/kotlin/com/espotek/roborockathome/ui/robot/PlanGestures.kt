@@ -8,11 +8,12 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollDispatcher
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerInputChange
-import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -31,16 +32,23 @@ private object NotAScrollParent : NestedScrollConnection
  * through [page]); that does not change until every finger has lifted. Two fingers always pinch the
  * plan, and a pinch never turns into a tap when one finger lifts.
  *
+ * While [pen] is drawing, a finger draws instead, from where it lands, and nothing is a tap: see
+ * [draw].
+ *
  * Every change on the plan is consumed, so the page never starts a scroll of its own from here:
  * only this decides.
  */
-internal fun Modifier.planGestures(state: PlanState, page: NestedScrollDispatcher, onTap: (Offset) -> Unit): Modifier =
-    nestedScroll(NotAScrollParent, page).pointerInput(state, page) {
+internal fun Modifier.planGestures(state: PlanState, page: NestedScrollDispatcher, pen: PlanPen, onTap: (Offset) -> Unit): Modifier =
+    nestedScroll(NotAScrollParent, page).pointerInput(state, page, pen) {
         val slop = TAP_REACH.dp.toPx()
         awaitEachGesture {
             val down = awaitFirstDown()
             down.consume()
             state.stop()
+            if (pen.drawing) {
+                draw(state, pen, down.position)
+                return@awaitEachGesture
+            }
             var owner = DragOwner.Undecided
             var travelled = Offset.Zero
             // The page's drag is measured in how far it has scrolled, since the plan moves with it.
@@ -90,9 +98,59 @@ internal fun Modifier.planGestures(state: PlanState, page: NestedScrollDispatche
         }
     }
 
+/** What a finger on the plan draws with, for [planGestures]. Points are in px from the plan's corner. */
+internal interface PlanPen {
+    /** Whether a finger landing on the plan draws. */
+    val drawing: Boolean
+
+    fun begin(at: Offset)
+
+    fun to(at: Offset)
+
+    /** The finger lifted: the stroke is finished. */
+    fun end()
+
+    /** The stroke is let go, unfinished. */
+    fun drop()
+}
+
+// A gesture while drawing, as on the page: the first finger draws from where it landed until it
+// lifts. A second finger lets the stroke go and pinches the plan; once a pinch has begun, the finger
+// left behind neither draws nor pans. A gesture taken away from the plan drops the stroke.
+private suspend fun AwaitPointerEventScope.draw(state: PlanState, pen: PlanPen, at: Offset) {
+    pen.begin(at)
+    var stroke = true
+    try {
+        while (true) {
+            val event = awaitPointerEvent()
+            val held = event.changes.filter { it.pressed }
+            if (held.isEmpty()) {
+                if (stroke) {
+                    stroke = false
+                    pen.end()
+                }
+                event.changes.forEach { it.consume() }
+                break
+            }
+            if (held.size > 1) {
+                if (stroke) {
+                    stroke = false
+                    pen.drop()
+                }
+                if (event.changes.count { it.pressed && it.previousPressed } >= 2) movePlan(state, event.changes)
+            } else if (stroke) {
+                pen.to(held[0].position)
+            }
+            event.changes.forEach { it.consume() }
+        }
+    } finally {
+        if (stroke) pen.drop()
+    }
+}
+
 // Only fingers that were down before this event and still are move the plan, so one landing or
 // lifting never makes it jump.
-private fun PointerInputScope.movePlan(state: PlanState, changes: List<PointerInputChange>) {
+private fun Density.movePlan(state: PlanState, changes: List<PointerInputChange>) {
     val moving = changes.filter { it.pressed && it.previousPressed }
     when {
         moving.size >= 2 -> {

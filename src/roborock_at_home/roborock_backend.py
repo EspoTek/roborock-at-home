@@ -469,6 +469,15 @@ def command_request(
         if not 1 <= command.repeat <= 3:
             raise RobotError("bad_request", "Repeat must be 1, 2 or 3.")
         return RoborockCommand.APP_SEGMENT_CLEAN, [{"segments": list(command.rooms), "repeat": command.repeat}]
+    if name == "clean_zones":
+        # The Hub has checked the zones against the map and converted them.
+        if not command.zones_mm or len(command.zones_mm) != len(command.zones):
+            raise ValueError("clean_zones reached the backend without its zones in mm")
+        if not 1 <= command.repeat <= 3:
+            raise RobotError("bad_request", "Repeat must be 1, 2 or 3.")
+        # [[x1, y1, x2, y2, passes], ...] in mm, x1 < x2 and y1 < y2: the
+        # format Valetudo's Roborock driver sends (RoborockZoneCleaningCapability).
+        return RoborockCommand.APP_ZONED_CLEAN, [[*zone, command.repeat] for zone in command.zones_mm]
     if name == "set_fan":
         return RoborockCommand.SET_CUSTOM_MODE, [_level_code("suction", command.value, fan_codes)]
     if name == "set_water":

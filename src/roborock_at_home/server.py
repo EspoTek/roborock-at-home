@@ -558,13 +558,25 @@ class Server:
             ):
                 raise bad("'rooms' is a list of room ids.")
             rooms = tuple(raw_rooms)
+        zones: tuple[tuple[float, float, float, float], ...] = ()
+        if "zones" in fields:
+            raw_zones = body.get("zones")  # checked just below
+            if not isinstance(raw_zones, list) or not all(
+                isinstance(z, list)
+                and len(z) == 4
+                and all(isinstance(v, int | float) and not isinstance(v, bool) for v in z)
+                for z in raw_zones
+            ):
+                raise bad("'zones' is a list of rectangles, each [x0, y0, x1, y1] in map pixels.")
+            zones = tuple((float(z[0]), float(z[1]), float(z[2]), float(z[3])) for z in raw_zones)
+        if "repeat" in fields:
             repeat = body.get("repeat", 1)  # optional, one pass by default
             if not isinstance(repeat, int) or isinstance(repeat, bool):
                 raise bad("'repeat' is 1, 2 or 3.")
         if "value" in fields:
             value = _text(body, "value")
         source = None if who.token is None else who.token.name
-        await self.hub.command(robot_id, Command(name, rooms, repeat, value), source)
+        await self.hub.command(robot_id, Command(name, rooms, repeat, value, zones), source)
         return json_response(_OK)
 
     # -- schedules ---------------------------------------------------------

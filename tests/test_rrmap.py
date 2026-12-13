@@ -131,6 +131,25 @@ def test_round_trip_classes_crop_and_coordinates() -> None:
     assert rrmap.room_at(f, 0.5, 0.5) is None
 
 
+def test_rect_to_mm_inverts_the_parser() -> None:
+    # A pixel's square in the cropped image is the 50 mm square round that
+    # pixel's centre in the robot's millimetres, y turned up the right way.
+    c, img = small_map()
+    rx, ry = mm(15, 12, c.h)
+    f = rrmap.parse(rrmap.encode(img, robot=(rx, ry, 0)))
+    assert f.origin is not None
+    xo, yo = 9 - 2, 7 - 2
+    assert rrmap.rect_to_mm(f.origin, (15 - xo, 12 - yo, 16 - xo, 13 - yo)) == (rx - 25, ry - 25, rx + 25, ry + 25)
+    # Two pixels wide and three tall: the lower edge on the picture is the smaller mm y.
+    x0, y0, x1, y1 = rrmap.rect_to_mm(f.origin, (15 - xo, 12 - yo, 17 - xo, 15 - yo))
+    assert (x1 - x0, y1 - y0) == (100, 150)
+    assert (x0, y1) == (rx - 25, ry + 25)
+    # The robot itself, at a pixel centre, maps back to where it reported.
+    assert f.robot is not None
+    bx, by = f.origin
+    assert ((f.robot[0] - bx) * 50, (by - f.robot[1]) * 50) == pytest.approx((rx, ry))
+
+
 def test_digest_follows_the_floor_plan_not_the_robot() -> None:
     c, img = small_map()
     a = rrmap.parse(rrmap.encode(img, robot=pose(15, 12, c.h, 0)))

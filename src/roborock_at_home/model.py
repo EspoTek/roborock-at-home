@@ -82,6 +82,10 @@ class Room:
 # Commands
 # --------------------------------------------------------------------------
 
+#: A zone job takes this many rectangles at most (what Roborock's app and
+#: robots allow).
+MAX_ZONES = 5
+
 #: name -> which fields it uses.
 COMMANDS: dict[str, tuple[str, ...]] = {
     "start": (),  # clean the whole home
@@ -91,6 +95,7 @@ COMMANDS: dict[str, tuple[str, ...]] = {
     "dock": (),  # return to the dock
     "locate": (),  # play the "I am here" sound
     "clean_rooms": ("rooms", "repeat"),
+    "clean_zones": ("zones", "repeat"),
     "set_fan": ("value",),
     "set_water": ("value",),
 }
@@ -100,8 +105,15 @@ COMMANDS: dict[str, tuple[str, ...]] = {
 class Command:
     name: str  # a key of COMMANDS
     rooms: tuple[int, ...] = ()
-    repeat: int = 1  # 1-3 passes, clean_rooms only
+    repeat: int = 1  # 1-3 passes, clean_rooms and clean_zones
     value: str | None = None  # set_fan / set_water: one of the robot's options
+    # clean_zones: rectangles x0, y0, x1, y1 in pixels of the robot's map
+    # (MapFrame coordinates, x0 < x1, y0 < y1), as the API takes them.
+    zones: tuple[tuple[float, float, float, float], ...] = ()
+    # The same rectangles in the robot's own millimetres, x0 < x1 and y0 < y1
+    # with y up: filled in by the Hub, which has the map, before the command
+    # reaches a backend. A backend reads only this.
+    zones_mm: tuple[tuple[int, int, int, int], ...] = ()
 
 
 class RobotError(Exception):
@@ -260,3 +272,7 @@ class MapFrame:
     path: tuple[float, ...] = ()  # x0, y0, x1, y1, ... of the current job
     no_go: tuple[tuple[float, ...], ...] = ()  # each: 4 corners, 8 floats
     walls: tuple[tuple[float, float, float, float], ...] = ()  # virtual walls
+    # Where the robot's millimetres fall in these pixels: the point (X, Y) mm
+    # is at (X / MM_PER_PX + bx, by - Y / MM_PER_PX). None only for a map saved
+    # by a version that did not record it, until the robot sends a new one.
+    origin: tuple[float, float] | None = None

@@ -137,6 +137,11 @@ main{grid-area:main;min-height:0;position:relative}
 .vw{stroke:var(--wn);stroke-width:calc(2.5px / var(--z,1));stroke-linecap:round}
 .pl{fill:none;stroke:var(--ac);stroke-width:calc(1.5px / var(--z,1));stroke-opacity:.6;stroke-linejoin:round;stroke-linecap:round}
 [data-theme=dark] .pl{stroke:var(--ink);stroke-opacity:.7}
+.zr{fill:var(--ac);fill-opacity:.22;stroke:var(--ac);stroke-width:calc(2px / var(--z,1));stroke-linejoin:round}
+.zl{fill:none;stroke:var(--ink);stroke-width:calc(2px / var(--z,1));stroke-linejoin:round;stroke-linecap:round}
+.zl.done{stroke-opacity:.55;stroke-dasharray:calc(4px / var(--z,1)) calc(4px / var(--z,1))}
+.map.drawing,.map.drawing:active{cursor:crosshair}
+#zoneBtn[aria-pressed=true]{background:var(--acS);color:var(--ac)}
 .mk{position:absolute;left:0;top:0;pointer-events:none;will-change:transform}
 .lbl{position:absolute;left:0;top:0;white-space:nowrap;font-size:12px;font-weight:500;color:var(--ink);pointer-events:none;transition:opacity .15s}
 .lbl.on{font-weight:700}
@@ -386,7 +391,7 @@ dialog::backdrop{background:rgba(8,10,9,.45)}
    <div class="mapstage">
     <div id="banner" class="banner" role="alert" hidden></div>
    <div class="map" id="map" role="application" aria-label="Floor plan. Tap a room to select it.">
-    <div id="world"><canvas class="mapc" width="1" height="1"></canvas><svg id="ov" width="1" height="1"><defs><pattern id="hatch" width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0v3" class="ht"/></pattern></defs><g id="ovg"></g><polyline id="pathl" class="pl" points=""/></svg></div>
+    <div id="world"><canvas class="mapc" width="1" height="1"></canvas><svg id="ov" width="1" height="1"><defs><pattern id="hatch" width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0v3" class="ht"/></pattern></defs><g id="ovg"></g><polyline id="pathl" class="pl" points=""/><g id="zoneg"></g><polyline id="zonel" class="zl" points=""/></svg></div>
     <div id="lbls"></div>
     <div id="dockm" class="mk" hidden><span class="dk"></span></div>
     <div id="botm" class="mk" hidden><div class="bot"><span class="halo"></span><svg viewBox="-17 -17 34 34" id="botb"><circle r="13" class="b1"/><circle r="4.6" class="b2" cx="-1.5"/><path d="M13 0 7.5 -4.2v8.4z" class="b3"/></svg></div><div class="pinw"><span class="ring"></span><svg class="pin" viewBox="0 0 34 46"><path d="M17 44.5S3 29.5 3 17a14 14 0 0 1 28 0c0 12.5-14 27.5-14 27.5z"/><circle cx="17" cy="17" r="5.5"/></svg><span class="pinlab num" id="pinlab"></span></div></div>
@@ -394,7 +399,7 @@ dialog::backdrop{background:rgba(8,10,9,.45)}
    </div>
    </div>
    <div class="lead" id="controlHead">
-    <div class="st" aria-live="polite"><div class="st-l" id="stL">&nbsp;</div><div class="maptools" role="group" aria-label="Map controls"><button class="btn icb ghost" id="zoomOut" data-a="zoomOut" aria-label="Zoom out" title="Zoom out"></button><button class="btn icb ghost" id="zoomIn" data-a="zoomIn" aria-label="Zoom in" title="Zoom in"></button><button id="fab" class="btn icb ghost" data-a="recentre" aria-label="Recentre the map" title="Recentre the map"></button></div><div class="st-e" id="stE" hidden></div><div class="meta" id="stM"></div><div class="job" id="stJ" hidden></div></div>
+    <div class="st" aria-live="polite"><div class="st-l" id="stL">&nbsp;</div><div class="maptools" role="group" aria-label="Map controls"><button class="btn icb ghost" id="zoneBtn" data-a="zone" aria-pressed="false" aria-label="Draw a zone to clean" title="Draw a zone to clean"></button><button class="btn icb ghost" id="zoomOut" data-a="zoomOut" aria-label="Zoom out" title="Zoom out"></button><button class="btn icb ghost" id="zoomIn" data-a="zoomIn" aria-label="Zoom in" title="Zoom in"></button><button id="fab" class="btn icb ghost" data-a="recentre" aria-label="Recentre the map" title="Recentre the map"></button></div><div class="st-e" id="stE" hidden></div><div class="meta" id="stM"></div><div class="job" id="stJ" hidden></div></div>
     <div class="action-slot" id="actionSlot">
      <div class="acts" id="acts"></div>
      <div class="draft-actions" id="roomActions" hidden><button class="btn icb ghost" data-a="cbClr" aria-label="Clear the selection" title="Clear the selection" id="cbClr"></button><button class="btn pri" data-a="cbGo" id="cbGo"><span></span></button><div class="seg" id="cbRep" role="group" aria-label="Passes"><button data-a="rep" data-v="1" aria-pressed="true">1x</button><button data-a="rep" data-v="2" aria-pressed="false">2x</button><button data-a="rep" data-v="3" aria-pressed="false">3x</button></div></div>
@@ -449,6 +454,7 @@ const P = {
  off: '<path d="M4.5 10.5a11 11 0 0 1 15 0M7.5 14a6.5 6.5 0 0 1 9 0M4 4l16 16"/>',
  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
  map: '<path d="M3.5 6.5 9 4l6 2.5L20.5 4v13.5L15 20l-6-2.5-5.5 2.5z"/><path d="M9 4v13.5M15 6.5V20"/>',
+ lasso: '<path d="M10.5 18.4C6.2 17.9 3 15.2 3 12c0-4 4-7.3 9-7.3s9 3.3 9 7.3c0 .7-.1 1.3-.4 1.9" stroke-dasharray="2.2 2.6"/><path d="M13.2 21l.7-3.1 5-5 2.4 2.4-5 5z"/>',
 };
 const ic = (n, c = '') => `<svg class="i ${c}" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
 const need = (o, k) => { if (!(k in o)) throw new Error(`Unknown value ${k}`); return o[k]; };
@@ -747,6 +753,7 @@ function loadMap(id, mp) {
 }
 function showMap() {
  const r = S.sel && R(S.sel), e = r && maps.get(r.id);
+ $('zoneBtn').hidden = !(e && r.map);
  $('mapEmpty').hidden = !(r && !r.map);
  if (r && !r.map) setH($('mapEmpty'), `${ic('map')}<b>No map yet</b><span class="small">The map appears after ${esc(r.name)} has cleaned once.</span>`);
  if (!e || !r.map) { world.hidden = true; M.id = null; M.bytes = null; $('botm').hidden = $('dockm').hidden = true; $('lbls').hidden = true; return; }
@@ -759,7 +766,7 @@ function showMap() {
   if (fresh) { M.user = false; M.live = null; M.hov = null; M.ok = M.lk = ''; drawPath(r.id); }
   if (fresh || (dims && !M.user)) { computeFit(); home(r); }
  }
- paint(r.id); overlay(r); labels(r); markers(r);
+ paint(r.id); overlay(r); labels(r); markers(r); drawZone();
 }
 function paint(id) {
  const e = maps.get(id);
@@ -965,11 +972,18 @@ mapEl.addEventListener('pointerdown', e => {
  mapEl.setPointerCapture(e.pointerId);
  pts.set(e.pointerId, {x: e.clientX, y: e.clientY, mouse: e.pointerType === 'mouse'});
  if (pts.size <= 2) gStart(pts.size === 2);
+ if (zoning()) {
+  const rc = mapEl.getBoundingClientRect();
+  // A second finger means a pinch: the line drawn so far is let go, the last zone stays.
+  if (pts.size === 1) { Z.stroke = []; strokeTo(e.clientX - rc.left, e.clientY - rc.top); } else if (Z.stroke) { Z.stroke = null; drawZone(); }
+ }
 });
 mapEl.addEventListener('pointermove', e => {
  const p = pts.get(e.pointerId);
  if (!p || !g) return;
  p.x = e.clientX; p.y = e.clientY;
+ if (g.n === 1 && Z.stroke) { strokeTo(p.x - g.ox, p.y - g.oy); return; }
+ if (g.n === 1 && zoning()) return;
  if (g.n === 1) {
   if (!g.moved) {
    if (Math.hypot(p.x - g.x0, p.y - g.y0) <= g.slop) return;
@@ -990,14 +1004,16 @@ function pEnd(e) {
  const was = g;
  if (pts.size === 0) {
   g = null;
+  if (Z.stroke) { if (e.type === 'pointerup') strokeEnd(); else { Z.stroke = null; drawZone(); } return; }
   // However long the press, a release without a drag is a tap, taken where the pointer came down.
-  if (was && was.n === 1 && !was.moved && e.type === 'pointerup') tap(was.x0 - was.ox, was.y0 - was.oy, was.reach);
+  if (was && was.n === 1 && !was.moved && e.type === 'pointerup' && !zoning()) tap(was.x0 - was.ox, was.y0 - was.oy, was.reach);
  } else gStart(true);
 }
 mapEl.addEventListener('pointerup', pEnd);
 mapEl.addEventListener('pointercancel', pEnd);
 // Under a mouse, the room a click would pick is lit before the click.
 function hover(room) {
+ if (zoning()) room = null;
  if (M.hov === room) return;
  M.hov = room;
  mapEl.style.cursor = room == null ? '' : 'pointer';
@@ -1052,6 +1068,137 @@ function tap(x, y, reach) {
  if (room != null) toggleRoom(room);
 }
 
+// ---------- Zones: a loop drawn on the plan, as the rectangles a robot can clean ----------
+// A Roborock robot cleans rectangles only, ZONE_MAX at most in one job. The floor inside the loop
+// (rooms and floor in no room, not walls or space the robot never drove) is covered by up to
+// ZONE_MAX bands, all across the plan or all down it, whichever covers less floor in all. Each band
+// is the narrowest rectangle holding the loop's floor in its rows (or columns). A further band is
+// used only when it saves at least ZONE_SPLIT_PX pixels of floor, so a wobbly loop is not cut into
+// slivers the robot would criss-cross between.
+const ZONE_MAX = 5, ZONE_SPLIT_PX = 400;   // 400 pixels is 1 m²
+const cleanable = v => v === 2 || v >= 32;
+// 1 for each pixel whose centre is inside the loop (even-odd, the loop closed from its last point
+// to its first) and that is floor. `pts` is flat: x0, y0, x1, y1, ... in map pixels.
+function zoneMask(b, w, h, pts) {
+ const mask = new Uint8Array(w * h), n = pts.length / 2;
+ if (n < 3) return mask;
+ const xs = [];
+ for (let j = 0; j < h; j++) {
+  const yc = j + .5;
+  xs.length = 0;
+  for (let k = 0; k < n; k++) {
+   const ax = pts[2 * k], ay = pts[2 * k + 1], bx = pts[(2 * k + 2) % (2 * n)], by = pts[(2 * k + 3) % (2 * n)];
+   if ((ay <= yc) !== (by <= yc)) xs.push(ax + (yc - ay) * (bx - ax) / (by - ay));
+  }
+  xs.sort((p, q) => p - q);
+  for (let k = 0; k + 1 < xs.length; k += 2) {
+   // Pixels whose centre x + 0.5 lies in [xs[k], xs[k + 1]).
+   const i0 = Math.max(0, Math.ceil(xs[k] - .5)), i1 = Math.min(w, Math.ceil(xs[k + 1] - .5));
+   for (let i = i0, o = j * w + i0; i < i1; i++, o++) if (cleanable(b[o])) mask[o] = 1;
+  }
+ }
+ return mask;
+}
+// Bands across the rows of a w x h grid: [[x0, y0, x1, y1], ...], edges in pixels with x1 and y1
+// past the last pixel, top to bottom. `F` counts floor: F[y * (w + 1) + x] is the floor in
+// [0, x) x [0, y). Gives {rects, cost}, cost being the floor covered plus ZONE_SPLIT_PX per band.
+function zoneBands(mask, w, h, F) {
+ const lo = new Int32Array(h).fill(-1), hi = new Int32Array(h).fill(-1);
+ let j0 = -1, j1 = -1;
+ for (let j = 0; j < h; j++) for (let i = 0, o = j * w; i < w; i++, o++) if (mask[o]) { if (lo[j] < 0) lo[j] = i; hi[j] = i; if (j0 < 0) j0 = j; j1 = j; }
+ if (j0 < 0) return {rects: [], cost: 0};
+ const n = j1 - j0 + 1, W = w + 1, K = ZONE_MAX;
+ const floor = (x0, y0, x1, y1) => F[y1 * W + x1] - F[y0 * W + x1] - F[y1 * W + x0] + F[y0 * W + x0];
+ // f[k][i]: the least floor covering the loop's floor in the first i rows (from j0) with k bands;
+ // from[k][i]: where the last band starts, or -1 when row i - 1 is skipped (it has no loop floor).
+ const f = Array.from({length: K + 1}, () => new Float64Array(n + 1).fill(Infinity)), from = Array.from({length: K + 1}, () => new Int32Array(n + 1));
+ f[0][0] = 0;
+ for (let i = 1; i <= n; i++) {
+  const last = j0 + i - 1;
+  if (lo[last] < 0) { for (let k = 0; k <= K; k++) { f[k][i] = f[k][i - 1]; from[k][i] = -1; } continue; }
+  // A band runs from a row with loop floor to this one.
+  let a = w, z = -1;
+  for (let j = i - 1; j >= 0; j--) {
+   const row = j0 + j;
+   if (lo[row] < 0) continue;
+   a = Math.min(a, lo[row]); z = Math.max(z, hi[row]);
+   const c = floor(a, row, z + 1, last + 1);
+   for (let k = 1; k <= K; k++) if (f[k - 1][j] + c < f[k][i]) { f[k][i] = f[k - 1][j] + c; from[k][i] = j; }
+  }
+ }
+ let bk = 1;
+ for (let k = 2; k <= K; k++) if (f[k][n] + ZONE_SPLIT_PX * k < f[bk][n] + ZONE_SPLIT_PX * bk) bk = k;
+ const rects = [];
+ for (let k = bk, i = n; i > 0;) {
+  const j = from[k][i];
+  if (j < 0) { i--; continue; }
+  let a = w, z = -1;
+  for (let r = j0 + j; r < j0 + i; r++) if (lo[r] >= 0) { a = Math.min(a, lo[r]); z = Math.max(z, hi[r]); }
+  rects.push([a, j0 + j, z + 1, j0 + i]);
+  i = j; k--;
+ }
+ return {rects: rects.reverse(), cost: f[bk][n] + ZONE_SPLIT_PX * bk};
+}
+// The zones for a loop drawn on a map (the index `b`, w x h): [[x0, y0, x1, y1], ...] in map pixels,
+// empty when there is no floor inside the loop.
+function fitZones(b, w, h, pts) {
+ const mask = zoneMask(b, w, h, pts), W = w + 1, H = h + 1;
+ const F = new Int32Array(W * H), Ft = new Int32Array(H * W), mt = new Uint8Array(w * h);
+ for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+  const v = cleanable(b[y * w + x]) ? 1 : 0;
+  F[(y + 1) * W + x + 1] = v + F[y * W + x + 1] + F[(y + 1) * W + x] - F[y * W + x];
+  Ft[(x + 1) * H + y + 1] = v + Ft[x * H + y + 1] + Ft[(x + 1) * H + y] - Ft[x * H + y];
+  mt[x * h + y] = mask[y * w + x];
+ }
+ const across = zoneBands(mask, w, h, F), down = zoneBands(mt, h, w, Ft);
+ return down.rects.length && down.cost < across.cost ? down.rects.map(([y0, x0, y1, x1]) => [x0, y0, x1, y1]) : across.rects;
+}
+// ---------- Drawing a zone ----------
+// While drawing is on, one finger (or the mouse) draws a loop instead of panning; two fingers still
+// pinch. Letting go closes the loop and shows the rectangles the robot will clean. Drawing again
+// replaces them. The draft belongs to the robot shown and is dropped on switching robots.
+const Z = {on: false, id: null, stroke: null, loop: null, rects: []};
+function zoneOn() {
+ const r = R(S.sel);
+ selOf(r.id).clear();
+ Object.assign(Z, {on: true, id: r.id, stroke: null, loop: null, rects: []});
+ hover(null);
+ drawZone(); renderSel();
+}
+function zoneOff() {
+ Object.assign(Z, {on: false, id: null, stroke: null, loop: null, rects: []});
+ drawZone(); if (S.sel) renderSel();
+}
+const zoning = () => Z.on && Z.id === S.sel && M.id === S.sel;
+const mapPt = (x, y) => [(x - M.tx) / M.s, (y - M.ty) / M.s];
+function strokeTo(x, y) {
+ const [mx, my] = mapPt(x, y), s = Z.stroke, n = s.length;
+ // A point every 3 screen pixels is plenty for a hand-drawn line.
+ if (n && Math.hypot(mx - s[n - 2], my - s[n - 1]) * M.s < 3) return;
+ s.push(mx, my);
+ drawZone();
+}
+function strokeEnd() {
+ const s = Z.stroke;
+ Z.stroke = null;
+ if (s.length >= 6) {
+  const rects = fitZones(M.bytes, M.w, M.h, s);
+  if (rects.length) { Z.loop = s; Z.rects = rects; }
+  else toast('There is no floor inside that line. Draw round part of the floor.', true);
+ }
+ drawZone(); renderSel();
+}
+function drawZone() {
+ const shown = Z.on && Z.id === M.id, line = shown && (Z.stroke || Z.loop);
+ // A finished loop is drawn closed, as the zones were fitted to it.
+ $('zonel').setAttribute('points', line ? (Z.stroke ? line : [...line, line[0], line[1]]).join(' ') : '');
+ $('zonel').classList.toggle('done', !Z.stroke);
+ $('zoneg').innerHTML = shown && !Z.stroke ? Z.rects.map(([x0, y0, x1, y1]) => `<rect class="zr" x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}"/>`).join('') : '';
+ const b = $('zoneBtn');
+ b.setAttribute('aria-pressed', String(shown));
+ mapEl.classList.toggle('drawing', shown);
+}
+
 // ---------- Robot screen ----------
 const tabs = new Map();
 function tab(r) {
@@ -1076,6 +1223,7 @@ function orderTabs() {
  S.order.forEach((id, i) => { const el = tabs.get(id); if (box.children[i + 1] !== el) box.insertBefore(el, box.children[i + 1] || null); });
 }
 function select(id) {
+ if (S.sel !== id && Z.on) zoneOff();
  if (S.sel !== id) { S.sel = id; store.save(); for (const [k, el] of tabs) el.setAttribute('aria-current', String(k === id)); M.ok = M.lk = ''; renderSel(); $('panel').scrollTop = $('controlHead').scrollTop = 0; }
  if (S.view !== 'robot') go('robot');
  const el = tabs.get(id);
@@ -1129,18 +1277,22 @@ function segFill(id, k, opts, cur, off) {
  for (const b of el.children) { b.setAttribute('aria-pressed', String(b.dataset.v === cur)); b.disabled = off; }
 }
 function syncRooms(r) {
- const sel = selOf(r.id);
+ const sel = selOf(r.id), zone = Z.on && Z.id === r.id;
  for (const b of $('chips').children) b.setAttribute('aria-pressed', String(sel.has(Number(b.dataset.v))));
  $('schedRooms').hidden = !sel.size;
- const on = sel.size > 0, off = !r.online || r.activity === 'offline';
+ const on = sel.size > 0 || zone, off = !r.online || r.activity === 'offline';
  $('roomActions').hidden = !on;
  $('acts').hidden = on;
  $('actionSlot').hidden = !on && off;
- $('cbGo').disabled = off;
- if (on) setT($('cbGo').firstChild, sel.size === 1 ? `Clean ${roomName(r, [...sel][0])}` : `Clean ${sel.size} rooms`);
+ $('cbGo').disabled = off || (zone && !Z.rects.length);
+ const clr = zone ? 'Stop drawing' : 'Clear the selection';
+ $('cbClr').setAttribute('aria-label', clr); $('cbClr').title = clr;
+ if (zone) setT($('cbGo').firstChild, Z.rects.length ? 'Clean here' : 'Draw round the area to clean');
+ else if (on) setT($('cbGo').firstChild, sel.size === 1 ? `Clean ${roomName(r, [...sel][0])}` : `Clean ${sel.size} rooms`);
  for (const b of $('cbRep').children) b.setAttribute('aria-pressed', String(Number(b.dataset.v) === S.repeat));
 }
 function toggleRoom(id) {
+ if (Z.on) zoneOff();
  const r = R(S.sel), sel = selOf(r.id);
  if (sel.has(id)) sel.delete(id); else sel.add(id);
  roomsChanged();
@@ -1174,7 +1326,8 @@ function renderEmpty() {
 
 // ---------- Commands, shown at once and confirmed by the next robot event ----------
 const OPT = {start: {activity: 'cleaning', state_label: 'Starting'}, pause: {activity: 'paused', state_label: 'Pausing'}, resume: {activity: 'cleaning', state_label: 'Resuming'},
- stop: {activity: 'idle', state_label: 'Stopping'}, dock: {activity: 'returning', state_label: 'Heading to the dock'}, clean_rooms: {activity: 'cleaning'}, locate: {}, set_fan: {}, set_water: {}};
+ stop: {activity: 'idle', state_label: 'Stopping'}, dock: {activity: 'returning', state_label: 'Heading to the dock'}, clean_rooms: {activity: 'cleaning'},
+ clean_zones: {activity: 'cleaning', state_label: 'Starting the zone'}, locate: {}, set_fan: {}, set_water: {}};
 async function cmd(id, command, extra, btn) {
  const r = S.robots.get(id), over = {...need(OPT, command)};
  if (command === 'set_fan') over.fan = extra.value;
@@ -1196,6 +1349,7 @@ async function cmd(id, command, extra, btn) {
   // The server took the job, so the draft it was made from is finished with, whichever of the
   // response and the robot's own event arrived first.
   if (command === 'clean_rooms') { selOf(id).clear(); S.repeat = 1; }
+  if (command === 'clean_zones') { if (Z.id === id) zoneOff(); S.repeat = 1; }
   setTimeout(() => { if (S.pend.get(id) === p && !p.n) { S.pend.delete(id); refresh(id); } }, 10000);
  } catch (e) {
   p.n--;
@@ -1563,9 +1717,10 @@ const ACT = {
  fan: b => cmd(S.sel, 'set_fan', {value: b.dataset.v}, b.parentNode),
  water: b => cmd(S.sel, 'set_water', {value: b.dataset.v}, b.parentNode),
  room: b => toggleRoom(Number(b.dataset.v)),
- cbClr: () => { selOf(S.sel).clear(); S.repeat = 1; roomsChanged(); },
+ cbClr: () => { if (Z.on) { zoneOff(); S.repeat = 1; return; } selOf(S.sel).clear(); S.repeat = 1; roomsChanged(); },
  rep: b => { S.repeat = Number(b.dataset.v); syncRooms(R(S.sel)); },
- cbGo: b => cmd(S.sel, 'clean_rooms', {rooms: [...selOf(S.sel)], repeat: S.repeat}, b),
+ cbGo: b => Z.on ? cmd(S.sel, 'clean_zones', {zones: Z.rects, repeat: S.repeat}, b) : cmd(S.sel, 'clean_rooms', {rooms: [...selOf(S.sel)], repeat: S.repeat}, b),
+ zone: () => Z.on ? zoneOff() : zoneOn(),
  recentre: () => { M.user = false; home(R(S.sel), true); },
  zoomIn: () => zoomBy(1.35),
  zoomOut: () => zoomBy(1 / 1.35),
@@ -1667,6 +1822,7 @@ setInterval(() => { if (S.view === 'schedules') renderSched(); else if (S.view =
 
 // ---------- Start ----------
 $('fab').innerHTML = ic('target');
+$('zoneBtn').innerHTML = ic('lasso');
 $('zoomIn').innerHTML = ic('plus');
 $('zoomOut').innerHTML = ic('minus');
 $('dockm').firstChild.innerHTML = ic('bolt');

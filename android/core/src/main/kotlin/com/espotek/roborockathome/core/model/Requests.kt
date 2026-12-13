@@ -39,6 +39,13 @@ sealed interface Command {
     @Serializable @SerialName("clean_rooms")
     data class CleanRooms(val rooms: List<Int>, val repeat: Int) : Command
 
+    /**
+     * [zones] are 1 to 5 rectangles, each `[x0, y0, x1, y1]` in pixels of the robot's map, with
+     * x0 < x1 and y0 < y1 (what `fitZones` gives); [repeat] is 1-3 passes.
+     */
+    @Serializable @SerialName("clean_zones")
+    data class CleanZones(val zones: List<List<Int>>, val repeat: Int) : Command
+
     /** [value] is one of `Robot.fanOptions`. */
     @Serializable @SerialName("set_fan")
     data class SetFan(val value: String) : Command

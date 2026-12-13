@@ -162,6 +162,10 @@ class ModelTest {
             """{"command":"clean_rooms","rooms":[16,17],"repeat":2}""",
             WireJson.encodeToString<Command>(Command.CleanRooms(listOf(16, 17), 2)),
         )
+        assertEquals(
+            """{"command":"clean_zones","zones":[[40,22,86,51],[17,51,97,119]],"repeat":1}""",
+            WireJson.encodeToString<Command>(Command.CleanZones(listOf(listOf(40, 22, 86, 51), listOf(17, 51, 97, 119)), 1)),
+        )
         assertEquals("""{"command":"start"}""", WireJson.encodeToString<Command>(Command.Start))
         assertEquals("""{"command":"set_water","value":"mild"}""", WireJson.encodeToString<Command>(Command.SetWater("mild")))
         assertEquals("""{"mode":"quick"}""", WireJson.encodeToString<TunnelSetting>(TunnelSetting.Quick))

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -99,6 +100,35 @@ fun IconOnlyButton(
                 .alpha(if (enabled) 1f else DISABLED_ALPHA)
                 .clip(Rah.shapes.control)
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            GlyphIcon(glyph, contentDescription)
+        }
+    }
+}
+
+/**
+ * An [IconOnlyButton] that stays on until pressed again, such as drawing a zone: on, it sits on the
+ * accent surface in the accent. TalkBack reads [contentDescription] and whether it is on.
+ */
+@Composable
+fun IconToggleButton(
+    glyph: Glyph,
+    contentDescription: String,
+    on: Boolean,
+    onToggle: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val c = Rah.colors
+    CompositionLocalProvider(LocalContentColor provides if (on) c.accent else c.text) {
+        Box(
+            modifier
+                .size(Rah.size.target)
+                .alpha(if (enabled) 1f else DISABLED_ALPHA)
+                .clip(Rah.shapes.control)
+                .background(if (on) c.accentSurface else Color.Transparent)
+                .toggleable(value = on, enabled = enabled, role = Role.Checkbox, onValueChange = onToggle),
             contentAlignment = Alignment.Center,
         ) {
             GlyphIcon(glyph, contentDescription)

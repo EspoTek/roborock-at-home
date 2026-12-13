@@ -8,7 +8,8 @@ own machine: a Raspberry Pi, a home server, an old laptop.
   the page only ever receives what changed.
 - **Finds a dead robot.** When a robot gets stuck or its battery dies under a
   bed, it shows where it was last seen, on the map, with the room and the time.
-- **Rooms and schedules.** Tap rooms on the map and clean them. "Kitchen,
+- **Rooms, zones and schedules.** Tap rooms on the map and clean them, or draw
+  round any part of the floor and clean just that. "Kitchen,
   weekdays at 9:30" takes a few seconds to set up.
 - **Several robots**, side by side.
 - **Phone, tablet, desktop.** One page, laid out properly for each.

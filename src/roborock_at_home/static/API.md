@@ -233,8 +233,21 @@ path does. Supports `If-None-Match`.
 | `dock` | | go back to the dock |
 | `locate` | | play the "I am here" sound |
 | `clean_rooms` | `rooms` (ids), `repeat` 1-3, default 1 | clean just those rooms |
+| `clean_zones` | `zones`, `repeat` 1-3, default 1 | clean just those rectangles |
 | `set_fan` | `value`, one of `fan_options` | suction level |
 | `set_water` | `value`, one of `water_options` | mop water level |
+
+`zones` is a list of 1 to 5 rectangles, each `[x0, y0, x1, y1]` in pixels of
+the robot's map (the same coordinates as `pos` and `map.rooms`, so a pixel
+`(i, j)` spans `[i, i+1) x [j, j+1)`), with `x0 < x1` and `y0 < y1`, inside
+`map.w` x `map.h`. Robots clean rectangles only, five at most in one job; the
+page turns a loop drawn on the map into such rectangles itself. A robot whose
+map was saved by an older version answers `robot_unreachable` until its next
+map arrives, which happens as soon as it is online.
+
+```json
+{"command": "clean_zones", "zones": [[40, 22, 86, 51], [17, 51, 97, 119]], "repeat": 1}
+```
 
 Returns `{"ok": true}` once the robot has accepted it. The new state follows
 on `/api/events` and `/api/state`.

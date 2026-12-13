@@ -45,6 +45,7 @@ enum class Glyph(@DrawableRes val drawable: Int) {
     Show(R.drawable.ic_show),
     Hide(R.drawable.ic_hide),
     Clock(R.drawable.ic_clock),
+    Lasso(R.drawable.ic_lasso),
 }
 
 /**

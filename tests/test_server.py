@@ -91,7 +91,7 @@ async def build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, demo: bool = Fa
     hub.robot_found(INFO)
     hub.robot_rooms("r1", ROOMS)
     hub.robot_status("r1", DOCKED)
-    FRAMES[b"m"] = frame(path=(1.0, 1.0, 3.5, 2.5))
+    FRAMES[b"m"] = replace(frame(path=(1.0, 1.0, 3.5, 2.5)), origin=(-499.5, 520.5))
     hub.robot_map("r1", b"m")
     while hub._tasks:
         await asyncio.gather(*list(hub._tasks))
@@ -380,6 +380,11 @@ async def test_commands(env: Env) -> None:
     )
     resp = await env.call("POST", "/api/robots/r1/command", "session", {"command": "set_fan", "value": "turbo"})
     assert resp.status == 200 and env.backend.commands[-1][1].value == "turbo"
+    resp = await env.call("POST", "/api/robots/r1/command", "session", {"command": "clean_zones", "zones": [[1, 1.5, 4, 3]]})
+    assert resp.status == 200
+    sent = env.backend.commands[-1][1]
+    assert sent.zones == ((1.0, 1.5, 4.0, 3.0),) and sent.repeat == 1
+    assert sent.zones_mm == ((25025, 25875, 25175, 25950),)
 
     cases = [
         ({"command": "fly"}, 400, "bad_request"),
@@ -387,6 +392,15 @@ async def test_commands(env: Env) -> None:
         ({"command": "clean_rooms", "rooms": [99]}, 400, "bad_request"),
         ({"command": "clean_rooms", "rooms": "16"}, 400, "bad_request"),
         ({"command": "clean_rooms", "rooms": [16], "repeat": 5}, 400, "bad_request"),
+        ({"command": "clean_zones"}, 400, "bad_request"),
+        ({"command": "clean_zones", "zones": []}, 400, "bad_request"),
+        ({"command": "clean_zones", "zones": [1, 1, 4, 3]}, 400, "bad_request"),
+        ({"command": "clean_zones", "zones": [[1, 1, 4]]}, 400, "bad_request"),
+        ({"command": "clean_zones", "zones": [[1, 1, 4, "3"]]}, 400, "bad_request"),
+        ({"command": "clean_zones", "zones": [[1, 1, 4, True]]}, 400, "bad_request"),
+        ({"command": "clean_zones", "zones": [[1, 1, 40, 3]]}, 400, "bad_request"),
+        ({"command": "clean_zones", "zones": [[1, 1, 4, 3]], "rooms": [16]}, 400, "bad_request"),
+        ({"command": "clean_zones", "zones": [[1, 1, 4, 3]], "repeat": 0}, 400, "bad_request"),
         ({"command": "set_fan"}, 400, "bad_request"),
         ({"command": "set_fan", "value": "ludicrous"}, 400, "bad_request"),
     ]

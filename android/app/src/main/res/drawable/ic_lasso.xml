@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The page's lasso. Its loop is dashed there (stroke-dasharray="2.2 2.6"), which a vector drawable
+    cannot do, so the first path is that loop already cut into its eight dashes, each the exact piece
+    of the page's curve: svgpathtools cropped
+    "M10.5 18.4C6.2 17.9 3 15.2 3 12c0-4 4-7.3 9-7.3s9 3.3 9 7.3c0 .7-.1 1.3-.4 1.9" at every
+    2.2 on, 2.6 off along its length. The second path is the page's pencil as it is.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M10.5 18.4C9.746 18.312 9.026 18.157 8.351 17.943M6 16.851C5.355 16.435 4.796 15.953 4.34 15.42M3.138 13.141C3.047 12.77 3 12.389 3 12C3 11.646 3.031 11.298 3.092 10.958M4.061 8.564C4.455 7.967 4.949 7.418 5.525 6.933M7.731 5.573C8.384 5.286 9.086 5.063 9.825 4.914M12.411 4.707C13.165 4.735 13.894 4.838 14.587 5.006M17.008 5.935C17.67 6.296 18.27 6.726 18.791 7.213M20.35 9.276C20.678 9.935 20.89 10.641 20.967 11.376"
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M13.2 21l.7-3.1 5-5 2.4 2.4-5 5z"
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

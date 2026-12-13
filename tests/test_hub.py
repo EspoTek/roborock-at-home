@@ -454,6 +454,60 @@ async def test_commands_are_checked(tmp_path: Path) -> None:
     assert await code("r1", Command("start")) == "robot_unreachable"
 
 
+async def test_zones_are_checked_and_sent_in_mm(tmp_path: Path) -> None:
+    hub, backend, _ = await make_hub(tmp_path)
+    hub.robot_status("r1", DOCKED)
+
+    async def code(command: Command) -> str:
+        with pytest.raises(RobotError) as e:
+            await hub.command("r1", command)
+        return e.value.code
+
+    zone = (1.0, 1.0, 4.0, 3.0)
+    assert await code(Command("clean_zones", zones=(zone,))) == "bad_request"  # no map yet
+    # Pixel (i, j) is the 50 mm square round (25000 + 50 i, 26000 - 50 j) mm.
+    await send_map(hub, replace(frame(), origin=(-499.5, 520.5)))
+    assert await code(Command("clean_zones", zones=())) == "bad_request"
+    assert await code(Command("clean_zones", zones=(zone,) * 6)) == "bad_request"
+    assert await code(Command("clean_zones", zones=(zone,), repeat=4)) == "bad_request"
+    assert await code(Command("clean_zones", zones=((4.0, 1.0, 1.0, 3.0),))) == "bad_request"  # x0 > x1
+    assert await code(Command("clean_zones", zones=((1.0, 1.0, 11.0, 3.0),))) == "bad_request"  # off the map
+    assert await code(Command("clean_zones", zones=((float("nan"), 1.0, 4.0, 3.0),))) == "bad_request"
+    assert backend.commands == []
+
+    await hub.command("r1", Command("clean_zones", zones=(zone, (0.0, 0.0, 10.0, 8.0)), repeat=2), source="Agent")
+    sent = backend.commands[-1][1]
+    assert sent.zones_mm == ((25025, 25875, 25175, 25975), (24975, 25625, 25475, 26025))
+    assert sent.repeat == 2
+    assert hub.history(1)[0]["text"] == "Clean 2 zones, 2 passes, sent by Agent"
+
+
+async def test_a_map_saved_without_its_origin_takes_zones_after_the_next_map(tmp_path: Path) -> None:
+    hub, backend, _ = await make_hub(tmp_path)
+    hub.robot_status("r1", DOCKED)
+    await send_map(hub, replace(frame(), origin=(-499.5, 520.5)))
+    await hub.stop()
+    # As an older version wrote it: no origin in the saved map.
+    saved = json.loads((tmp_path / "robots.json").read_text())
+    del saved[0]["map"]["origin"]
+    (tmp_path / "robots.json").write_text(json.dumps(saved))
+
+    again = Hub(tmp_path, app_info=app_info, clock=Clock())
+    again.load()
+    await again.set_backend(backend)
+    assert robot_json(again)["map"] is not None  # the map still shows
+    with pytest.raises(RobotError) as e:
+        await again.command("r1", Command("clean_zones", zones=((1.0, 1.0, 4.0, 3.0),)))
+    assert e.value.code == "robot_unreachable"
+    again.robot_status("r1", DOCKED)
+    FRAMES[b"m2"] = replace(frame(), origin=(-499.5, 520.5))
+    again.robot_map("r1", b"m2")
+    await settle(again)
+    await again.command("r1", Command("clean_zones", zones=((1.0, 1.0, 4.0, 3.0),)))
+    assert backend.commands[-1][1].zones_mm == ((25025, 25875, 25175, 25975),)
+    await again.stop()
+
+
 async def test_areas_without_a_name_are_rooms_too(tmp_path: Path) -> None:
     hub, backend, _ = await make_hub(tmp_path)
     hub.robot_status("r1", DOCKED)

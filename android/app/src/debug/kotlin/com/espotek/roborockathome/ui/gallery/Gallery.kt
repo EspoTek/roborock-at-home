@@ -48,6 +48,7 @@ import com.espotek.roborockathome.ui.common.Destination
 import com.espotek.roborockathome.ui.common.ErrorText
 import com.espotek.roborockathome.ui.common.Hairline
 import com.espotek.roborockathome.ui.common.IconOnlyButton
+import com.espotek.roborockathome.ui.common.IconToggleButton
 import com.espotek.roborockathome.ui.common.IndexRow
 import com.espotek.roborockathome.ui.common.LabelledField
 import com.espotek.roborockathome.ui.common.MessageHost
@@ -171,6 +172,14 @@ private fun IconsPage() {
             IconOnlyButton(Glyph.Close, "Clear the selection", {}, Modifier.testTag(PRESS))
             IconOnlyButton(Glyph.Plus, "Zoom in", {}, enabled = false)
             IconOnlyButton(Glyph.Trash, "Remove Anna", {}, tint = Rah.colors.attention)
+        }
+    }
+    Group("Icon toggle: off, on, pressed, disabled") {
+        Row {
+            IconToggleButton(Glyph.Lasso, "Draw a zone to clean", on = false, onToggle = {})
+            IconToggleButton(Glyph.Lasso, "Draw a zone to clean", on = true, onToggle = {})
+            IconToggleButton(Glyph.Lasso, "Draw a zone to clean", on = false, onToggle = {}, Modifier.testTag(PRESS))
+            IconToggleButton(Glyph.Lasso, "Draw a zone to clean", on = false, onToggle = {}, enabled = false)
         }
     }
     Group("Launcher icon in a circle mask, a rounded-square mask, and themed (monochrome)") {

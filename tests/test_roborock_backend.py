@@ -274,6 +274,25 @@ def test_clean_rooms() -> None:
     )
 
 
+def test_clean_zones_sends_mm_with_the_passes() -> None:
+    command = Command(
+        "clean_zones",
+        zones=((10.0, 20.0, 30.0, 40.0), (0.0, 0.0, 5.0, 5.0)),
+        zones_mm=((24000, 25000, 25000, 26000), (23500, 25500, 23750, 25750)),
+        repeat=2,
+    )
+    assert _request(command) == (
+        RoborockCommand.APP_ZONED_CLEAN,
+        [[24000, 25000, 25000, 26000, 2], [23500, 25500, 23750, 25750, 2]],
+    )
+
+
+def test_clean_zones_without_mm_is_a_bug() -> None:
+    # Only the Hub, which has the map, can convert zones; skipping it must fail loudly.
+    with pytest.raises(ValueError):
+        _request(Command("clean_zones", zones=((10.0, 20.0, 30.0, 40.0),)))
+
+
 @pytest.mark.parametrize(
     "command",
     [
@@ -308,7 +327,13 @@ def test_set_water_on_a_robot_that_cannot_mop() -> None:
 
 def test_every_command_is_mapped() -> None:
     for name in COMMANDS:
-        command = Command(name, rooms=(16,), value={"set_fan": "quiet", "set_water": "off"}.get(name))
+        command = Command(
+            name,
+            rooms=(16,),
+            value={"set_fan": "quiet", "set_water": "off"}.get(name),
+            zones=((1.0, 2.0, 3.0, 4.0),),
+            zones_mm=((100, 200, 300, 400),),
+        )
         method, _ = _request(command)
         assert isinstance(method, RoborockCommand)
 

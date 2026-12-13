@@ -146,6 +146,38 @@ async def test_clean_rooms_goes_there_and_comes_home(demo: tuple[DemoBackend, Re
     assert math.dist(frames[-1].robot, frames[-1].charger) < 8
 
 
+async def test_clean_zones_cleans_inside_the_zones_and_comes_home(demo: tuple[DemoBackend, RecordingSink]) -> None:
+    backend, sink = demo
+    await until(lambda: "downstairs" in sink.maps)
+    frame = sink.maps["downstairs"][-1]
+    assert frame.origin is not None
+    # Two zones as the page would draw them, in the map's pixels: one round the
+    # middle of the biggest room, one across the wall between two rooms.
+    big = max(frame.rooms.values(), key=lambda g: g.area_px)
+    w, h = big.x1 - big.x0, big.y1 - big.y0
+    inner = (big.x0 + w / 4, big.y0 + h / 4, big.x1 - w / 4, big.y1 - h / 4)
+    hall = frame.rooms[18]
+    across = (hall.x0 + 30, hall.y0 - 15, hall.x0 + 60, hall.y0 + 15)
+    zones_px = (inner, across)
+    zones_mm = tuple(rrmap.rect_to_mm(frame.origin, z) for z in zones_px)  # as the Hub does
+    await backend.command("downstairs", Command("clean_zones", zones=zones_px, zones_mm=zones_mm, repeat=1))
+    assert sink.last("downstairs").state_label == "Cleaning a zone"
+
+    # Every lane it drives lies inside a zone.
+    robot = backend._robots["downstairs"]
+    lanes = [robot.plan.geo.to_mm(wp.x, wp.y) for wp in robot.route if wp.cleaning]
+    assert len(lanes) > 4
+    for x, y in lanes:
+        assert any(x0 - 1 <= x <= x1 + 1 and y0 - 1 <= y <= y1 + 1 for x0, y0, x1, y1 in zones_mm), (x, y)
+    # The zone across a wall is cleaned on both sides of it.
+    assert {wp.room for wp in robot.route if wp.cleaning} >= {18, 16}
+
+    await until(lambda: sink.last("downstairs").activity == "docked", timeout=30)
+    done = sink.statuses["downstairs"][-2]
+    room_m2 = big.area_px * 0.05 * 0.05
+    assert done.clean_area_m2 is not None and 0.5 < done.clean_area_m2 < room_m2
+
+
 async def test_full_clean_visits_every_room_and_docks(demo: tuple[DemoBackend, RecordingSink]) -> None:
     backend, sink = demo
     await until(lambda: "studio" in sink.maps)
@@ -224,6 +256,9 @@ async def test_bad_requests(demo: tuple[DemoBackend, RecordingSink]) -> None:
         ("downstairs", Command("clean_rooms", rooms=(99,)), "bad_request"),
         ("downstairs", Command("clean_rooms", rooms=()), "bad_request"),
         ("downstairs", Command("clean_rooms", rooms=(16,), repeat=4), "bad_request"),
+        ("downstairs", Command("clean_zones"), "bad_request"),
+        # Out in the garden: no floor the robot can reach.
+        ("downstairs", Command("clean_zones", zones=((0, 0, 1, 1),), zones_mm=((0, 0, 500, 500),)), "rejected"),
         ("downstairs", Command("set_fan", value="hurricane"), "bad_request"),
         ("downstairs", Command("set_fan"), "bad_request"),
         ("downstairs", Command("set_water", value="flood"), "bad_request"),

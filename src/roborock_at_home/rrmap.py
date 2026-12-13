@@ -296,6 +296,7 @@ def parse(raw: bytes) -> MapFrame:
         path=path,
         no_go=no_go,
         walls=walls,
+        origin=(geo.bx, geo.by),
     )
 
 
@@ -310,6 +311,22 @@ def _counted(raw: bytes, block: tuple[int, int, int], per: int) -> list[tuple[in
         raise ValueError(f"rr map block at {s} counts {count} records in {bdl} bytes")
     flat = _u16s(raw, s + bhl, count * per)
     return [flat[i : i + per] for i in range(0, len(flat), per)]
+
+
+def rect_to_mm(
+    origin: tuple[float, float], rect: tuple[float, float, float, float]
+) -> tuple[int, int, int, int]:
+    """A rectangle x0, y0, x1, y1 in a map's pixels (y down) as the robot's
+    millimetres (y up), smallest corner first: what a zone clean takes.
+    `origin` is the map's MapFrame.origin; this inverts `_Geometry`."""
+    bx, by = origin
+    x0, y0, x1, y1 = rect
+    return (
+        round((x0 - bx) * MM_PER_PX),
+        round((by - y1) * MM_PER_PX),
+        round((x1 - bx) * MM_PER_PX),
+        round((by - y0) * MM_PER_PX),
+    )
 
 
 def room_at(frame: MapFrame, x: float, y: float) -> int | None:
