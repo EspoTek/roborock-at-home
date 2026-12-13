@@ -68,6 +68,7 @@ The whole picture in one small response. Supports `If-None-Match`.
     "version": "0.1.0",
     "demo": false,
     "tz": "Australia/Melbourne",
+    "debug": false,
     "account": {"linked": true, "email": "y***@example.com", "problem": null},
     "tunnel": {"mode": "off", "status": "stopped", "url": null, "error": null}
   },
@@ -79,6 +80,7 @@ The whole picture in one small response. Supports `If-None-Match`.
 - In the demo, `app.account` is `{"linked": true, "email": null, "problem": null}`.
 - `app.tz` is `null` until set (the page sets it from the browser on first
   login). Schedules cannot be created before then.
+- `app.debug`: whether verbose debugging is on (see Verbose debugging).
 - `app.tunnel.mode`: `off`, `quick` or `token`. `status`: `stopped`,
   `installing`, `starting`, `running`, `error`.
 
@@ -287,6 +289,44 @@ Newest first, at most 200 kept.
 `kind`: `started`, `finished`, `docked`, `error`, `cleared`, `offline`,
 `online`, `schedule`, `command`.
 
+## Verbose debugging
+
+For tracing what a robot or its dock did. While it is on, the app reads every
+robot's status every 2 seconds whatever it is doing, and records the robot's
+full raw status once, then each field that changes, each message the robot
+pushes on its own, and each read that fails. It stays on across restarts
+until turned off. The log is kept in the data directory and rotated at 20 MB,
+so it takes at most 40 MB.
+
+### `GET /api/debug?limit=200`   (scope `read`)
+
+The newest entries first, at most 2000.
+
+```json
+{
+  "on": true,
+  "since": 1797156000.0,
+  "bytes": 48213,
+  "entries": [
+    {"ts": 1797156384.12, "robot": "b3f1c2d4e5", "kind": "change",
+     "changes": {"state": [8, 2], "charge_status": [1, 0]},
+     "text": "state: Charging (8) → Charger disconnected (2); charge_status: charging (1) → charge_waiting (0)"}
+  ]
+}
+```
+
+`kind`: `status` (the whole raw status, in `status`, as the robot sent it
+plus `_link`: `local` or `cloud`), `change` (`changes`: field → `[before,
+after]`, `null` where the robot did not send the field), `push` (`dps`: what
+the robot pushed), `read_failed`, and `debug_on` / `debug_off` (with `robot`
+`null`). Every entry has a `text` to read.
+
+### `GET /api/debug/log.jsonl`   (scope `read`)
+
+The whole log as a download, one entry per line, oldest first.
+
+Turning it on and off is `PUT /api/debug` (session only, below).
+
 ## Service
 
 | Request | Auth | |
@@ -305,6 +345,7 @@ Used by the Settings page. A bearer token gets `403 forbidden`.
 | `POST /api/login` | `{"name": "you@example.com", "password": "..."}` | sets the cookie; `{"ok": true}`. A wrong name and a wrong password give the same 401. |
 | `POST /api/logout` | | `{"ok": true}`; a 401 when nobody is signed in |
 | `PUT /api/settings` | `{"tz": "Australia/Melbourne"}` | an IANA zone |
+| `PUT /api/debug` | `{"on": true}` | verbose debugging on or off; `app.debug` follows |
 | `PUT /api/me` | `{"theme": "dark"}` | how the app looks to you: `system` (follow the device), `light` or `dark`. Kept with your account, so it applies wherever you sign in; `GET /api/session` reports it. |
 | `POST /api/password` | `{"current": "...", "new": "..."}` | your own password; at least 8 characters; signs out your other sessions |
 | `GET /api/users` | | `[{"name": "you@example.com", "created": 1794563000, "you": true}]` |

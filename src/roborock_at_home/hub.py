@@ -37,6 +37,7 @@ from zoneinfo import ZoneInfo
 
 from . import rrmap
 from .config import atomic_write, check_robot_id
+from .debuglog import DebugLog
 from .model import (
     COMMANDS,
     MM_PER_PX,
@@ -157,6 +158,7 @@ class Hub:
         self._history: deque[dict] = deque(maxlen=HISTORY_KEEP)  # newest first
         self._backend: Backend | None = None
         self.account_problem_message: str | None = None
+        self.debug = DebugLog(data_dir, clock)
 
         self.rev = 0
         self._app = b"{}"
@@ -348,6 +350,18 @@ class Hub:
         self.account_problem_message = message
         self.app_changed()
 
+    def robot_debug(self, robot_id: str, kind: str, data: dict) -> None:
+        # The backend reports only while debugging is on, but a read that was
+        # under way when it was turned off can still land here.
+        if self.debug.on:
+            self.debug.record(robot_id, kind, data)
+
+    async def set_debug(self, on: bool) -> None:
+        await self.debug.set_on(on)
+        if self._backend is not None:
+            self._backend.set_debug(on)
+        self.app_changed()
+
     # ------------------------------------------------------------------
     # Changes from the rest of the app
     # ------------------------------------------------------------------
@@ -426,6 +440,7 @@ class Hub:
         self._backend = backend
         await backend.start(self)
         backend.set_watched(self._watched)
+        backend.set_debug(self.debug.on)
 
     async def stop(self) -> None:
         """Stop the backend (keeping what it reported) and write everything."""
@@ -445,6 +460,7 @@ class Hub:
             self._flush_task.cancel()
             self._flush_task = None
         await self.flush()
+        await self.debug.stop()
         self.close_subscribers()
 
     def subscribe(self) -> asyncio.Queue[bytes | None]:
@@ -482,6 +498,7 @@ class Hub:
         history_file = self._data_dir / "history.json"
         if history_file.is_file():
             self._history.extend(json.loads(history_file.read_bytes()))
+        self.debug.load()
         self._dirty = False
 
     async def flush(self) -> None:

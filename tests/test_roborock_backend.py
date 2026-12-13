@@ -4,6 +4,7 @@ over fake devices. No network."""
 from __future__ import annotations
 
 import asyncio
+import json
 import pathlib
 from types import SimpleNamespace
 from typing import Any
@@ -21,6 +22,7 @@ from roborock.exceptions import (
     RoborockUnsupportedFeature,
 )
 from roborock.mqtt.session import MqttSessionException
+from roborock.roborock_message import RoborockDataProtocol
 from roborock.roborock_typing import RoborockCommand
 from roborock.web_api import RoborockApiClient
 
@@ -397,6 +399,10 @@ class FakeSink:
     def account_problem(self, message: str | None) -> None:
         self.events.append(("account", message))
 
+    def robot_debug(self, robot_id: str, kind: str, data: dict) -> None:
+        json.dumps(data)  # what the debug log writes must be JSON
+        self.events.append(("debug", (kind, data)))
+
 
 class FakeChannel:
     def __init__(self) -> None:
@@ -417,6 +423,7 @@ def _backend(tmp_path: pathlib.Path) -> tuple[rb.RoborockBackend, FakeSink, rb._
     backend = object.__new__(rb.RoborockBackend)  # skip UserData parsing; no account needed here
     backend._sink = sink = FakeSink()
     backend._watched = False
+    backend._debug = False
     backend._login_refused = False
     channel = FakeChannel()
     status = SimpleNamespace(rpc_channel=channel, fan_speed_mapping=FAN, water_mode_mapping=WATER)
@@ -604,3 +611,77 @@ async def test_json_cache_round_trip(tmp_path: pathlib.Path) -> None:
     assert not path.with_name("cache.json.tmp").exists()
     again = await rb.JsonFileCache(path).get()
     assert again.device_info["dev"].trait_data == {"dock_type": 3}
+
+
+# --------------------------------------------------------------------------
+# verbose debugging
+# --------------------------------------------------------------------------
+
+
+def test_debug_changes_only_what_differs() -> None:
+    old = {"state": 8, "battery": 100, "dry_status": 1, "rdt": 7200}
+    new = {"state": 2, "battery": 100, "dry_status": 1, "dss": 5}
+    assert rb.debug_changes(old, new) == {"state": [8, 2], "rdt": [7200, None], "dss": [None, 5]}
+
+
+def test_debug_value_names_what_it_knows() -> None:
+    assert rb.debug_value("state", 8) == "Charging (8)"
+    assert rb.debug_value("state", 2) == "Charger disconnected (2)"
+    assert rb.debug_value("state", 250) == "State 250 (250)"
+    assert rb.debug_value("error_code", 0) == "no error (0)"
+    assert rb.debug_value("charge_status", 1) == "charging (1)"
+    assert rb.debug_value("charge_status", 77) == "unknown (77)"
+    assert rb.debug_value("dry_status", 1) == "drying (1)"
+    assert rb.debug_value("rdt", 600) == "600 s"
+    assert rb.debug_value("dss", 1 << 15) == (
+        "32768 (clean water 0, dirty water 0, dust bag 0, water filter 0, "
+        "cleaning fluid 0, hatch door 0, dock cooling fan 1)"
+    )
+    assert rb.debug_value("adbumper_status", [0, 0, 0]) == "[0, 0, 0]"
+    assert rb.debug_value("dry_status", None) == "not sent"
+
+
+def test_debug_push_reads_as_status_fields() -> None:
+    pushed = rb.debug_push({RoborockDataProtocol.STATE: 8, RoborockDataProtocol.DRYING_STATUS: 0})
+    assert pushed["dps"] == {"state": 8, "drying_status": 0}
+    assert pushed["text"] == "Robot pushed state: Charging (8); drying_status: not drying (0)"
+
+
+async def test_debug_records_whole_status_then_changes(tmp_path: pathlib.Path) -> None:
+    backend, sink, robot, channel = _backend(tmp_path)
+    robot.reachable = True
+    robot.next_status = asyncio.get_running_loop().time() + 30
+    backend.set_debug(True)
+    assert robot.next_status <= asyncio.get_running_loop().time()  # read straight away
+    channel.answer = [_raw(msg_seq=1, dry_status=1)]
+    await backend._read_status(robot)
+    channel.answer = [_raw(msg_seq=2, dry_status=1)]  # only the counter moved
+    await backend._read_status(robot)
+    channel.answer = [_raw(msg_seq=3, dry_status=0, state=2, charge_status=0)]
+    await backend._read_status(robot)
+    debug = [data for kind, data in sink.events if kind == "debug"]
+    assert [kind for kind, _ in debug] == ["status", "change"]
+    whole = debug[0][1]["status"]
+    assert "msg_seq" not in whole and whole["_link"] == "local" and whole["dry_status"] == 1
+    assert debug[1][1]["changes"] == {"state": [8, 2], "charge_status": [1, 0], "dry_status": [1, 0]}
+    now = asyncio.get_running_loop().time()
+    assert robot.next_status == pytest.approx(now + rb.STATUS_DEBUG_S, abs=1)
+
+
+async def test_debug_records_failed_reads_and_pushes(tmp_path: pathlib.Path) -> None:
+    backend, sink, robot, channel = _backend(tmp_path)
+    backend._on_push(robot, {RoborockDataProtocol.STATE: 8})  # off: nothing
+    backend.set_debug(True)
+    channel.answer = _transport_failure(TimeoutError())
+    await backend._read_status(robot)
+    backend._on_push(robot, {RoborockDataProtocol.CHARGE_STATUS: 0})
+    debug = [data for kind, data in sink.events if kind == "debug"]
+    assert [kind for kind, _ in debug] == ["read_failed", "push"]
+    assert debug[1][1]["dps"] == {"charge_status": 0}
+
+
+async def test_without_debug_nothing_is_recorded(tmp_path: pathlib.Path) -> None:
+    backend, sink, robot, channel = _backend(tmp_path)
+    await backend._read_status(robot)
+    assert [kind for kind, _ in sink.events] == ["status"]
+    assert robot.debug_raw is None

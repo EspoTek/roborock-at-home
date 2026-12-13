@@ -157,6 +157,7 @@ def app_info(config: Config, hub: Hub, tunnel: Tunnel, demo: bool) -> dict:
         "version": __version__,
         "demo": demo,
         "tz": config.tz,
+        "debug": hub.debug.on,
         "account": account,
         "tunnel": tunnel.info(),
     }
@@ -594,6 +595,47 @@ class Server:
         await self.scheduler.run_now(request.match_info["id"])
         return json_response(_OK)
 
+    # -- verbose debugging -------------------------------------------------
+
+    @api("read")
+    async def debug(self, request: web.Request, who: Who | None) -> web.Response:
+        raw = request.query.get("limit", "200")  # optional, documented default
+        if not raw.isdigit() or not 1 <= int(raw) <= 2000:
+            raise bad("'limit' is a number from 1 to 2000.")
+        log = self.hub.debug
+        entries = await log.tail(int(raw))
+        size = await asyncio.to_thread(log.size)
+        return json_response(dumps({"on": log.on, "since": log.since, "bytes": size, "entries": entries}))
+
+    @api("read")
+    async def debug_download(self, request: web.Request, who: Who | None) -> web.StreamResponse:
+        log = self.hub.debug
+        await log.flush()
+        files = await asyncio.to_thread(log.files)
+        response = web.StreamResponse(
+            headers={
+                "Content-Type": "application/x-ndjson",
+                "Content-Disposition": 'attachment; filename="roborock-debug.jsonl"',
+                "Cache-Control": "no-store",
+            }
+        )
+        await response.prepare(request)
+        for path in files:
+            with open(path, "rb") as f:
+                while chunk := await asyncio.to_thread(f.read, 2**20):
+                    await response.write(chunk)
+        await response.write_eof()
+        return response
+
+    @api("all", session_only=True)
+    async def debug_set(self, request: web.Request, who: Who | None) -> web.Response:
+        body = await read_json(request)
+        _only(body, {"on"})
+        if "on" not in body or not isinstance(body["on"], bool):
+            raise bad("'on' is required, true or false.")
+        await self.hub.set_debug(body["on"])
+        return json_response(_OK)
+
     # -- settings (session only) -------------------------------------------
 
     @api("all", session_only=True)
@@ -810,6 +852,9 @@ def create_app(
     r.add_get("/api/history", server.history)
     r.add_get("/api/stats", server.stats)
     r.add_put("/api/settings", server.settings)
+    r.add_get("/api/debug", server.debug)
+    r.add_put("/api/debug", server.debug_set)
+    r.add_get("/api/debug/log.jsonl", server.debug_download)
     r.add_put("/api/me", server.me)
     r.add_post("/api/password", server.password)
     r.add_get("/api/users", server.users)

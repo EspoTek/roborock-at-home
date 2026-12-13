@@ -56,6 +56,7 @@ class FakeBackend(Backend):
         self.sink = None
         self.commands: list[tuple[str, Command]] = []
         self.watched: list[bool] = []
+        self.debug: list[bool] = []
         self.stopped = False
         self.fail_with: RobotError | None = None
 
@@ -72,6 +73,9 @@ class FakeBackend(Backend):
 
     def set_watched(self, watched: bool) -> None:
         self.watched.append(watched)
+
+    def set_debug(self, on: bool) -> None:
+        self.debug.append(on)
 
 
 def frame(robot: tuple[float, float] | None = (3.5, 2.5), room: int | None = 16, digest: str = "aaaa1111",

@@ -702,6 +702,10 @@ class DemoBackend(Backend):
             self._watched = watched
             self._wake.set()
 
+    def set_debug(self, on: bool) -> None:
+        """The simulated robots have no raw readings, so there is nothing more
+        to report while debugging is on."""
+
     async def command(self, robot_id: str, command: Command) -> None:
         robot = self._robots.get(robot_id)
         if robot is None:

@@ -27,18 +27,26 @@ and in 7.22.0 the cache holds a live trait object that cannot be pickled.
 from __future__ import annotations
 
 import asyncio
+import enum
 import json
 import logging
 import os
 import pathlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 import aiohttp
 from roborock.const import NO_MAP
 from roborock.data import UserData, get_water_slide_mode_name
-from roborock.data.v1.v1_code_mappings import RoborockErrorCode, RoborockStateCode
+from roborock.data.v1.v1_code_mappings import (
+    RoborockChargeStatus,
+    RoborockDockErrorCode,
+    RoborockDockTypeCode,
+    RoborockErrorCode,
+    RoborockInCleaning,
+    RoborockStateCode,
+)
 from roborock.devices.cache import Cache, CacheData
 from roborock.devices.device import RoborockDevice
 from roborock.devices.device_manager import DeviceManager, UserParams, create_device_manager
@@ -60,6 +68,7 @@ from roborock.exceptions import (
     RoborockUnsupportedFeature,
 )
 from roborock.mqtt.session import MqttSessionException
+from roborock.roborock_message import RoborockDataProtocol
 from roborock.roborock_typing import RoborockCommand
 from roborock.web_api import RoborockApiClient
 
@@ -88,6 +97,9 @@ STATUS_TIMEOUT_S = 8.0
 #: Reads right after a command: at once, then as the robot changes state
 #: (it takes a moment to start moving, and a little longer to report it).
 COMMAND_FOLLOW_UP_S = (0.0, 2.0, 6.0)
+#: Status while verbose debugging is on, whatever the robot is doing: a dock
+#: cycle can change state within seconds, and the log should catch each step.
+STATUS_DEBUG_S = 2.0
 #: Cap on a command. Long enough for the library to try the LAN and then the
 #: cloud (10 s each), so a robot whose LAN link died quietly is still reached.
 COMMAND_TIMEOUT_S = 21.0
@@ -484,6 +496,94 @@ def _robot_answered(exc: RoborockException) -> bool:
 
 
 # --------------------------------------------------------------------------
+# Verbose debugging (pure)
+# --------------------------------------------------------------------------
+
+#: Changes every reply, so it would make every read a change.
+_DEBUG_IGNORED = frozenset({"msg_seq"})
+#: A key of our own in the recorded status: how the read travelled.
+DEBUG_LINK_KEY = "_link"
+
+_DEBUG_ENUMS: dict[str, type[enum.Enum]] = {
+    "charge_status": RoborockChargeStatus,
+    "dock_error_status": RoborockDockErrorCode,
+    "dock_type": RoborockDockTypeCode,
+    "in_cleaning": RoborockInCleaning,
+}
+_DRY_STATUS = {0: "not drying", 1: "drying"}
+#: A push's data point names (RoborockDataProtocol) that are status fields
+#: under another name.
+_PUSH_AS_STATUS = {"drying_status": "dry_status"}
+
+
+def debug_status(raw: Mapping[str, Any], local: bool) -> dict[str, Any]:
+    """A GET_STATUS answer as recorded: every field the robot sent but the
+    message counter, and how the read travelled."""
+    out = {k: v for k, v in raw.items() if k not in _DEBUG_IGNORED}
+    out[DEBUG_LINK_KEY] = "local" if local else "cloud"
+    return out
+
+
+def debug_changes(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, list[Any]]:
+    """field -> [before, after] for each field that differs. A field one
+    side does not have is null on that side (the robot did not send it)."""
+    changes: dict[str, list[Any]] = {}
+    for key in (*old, *(k for k in new if k not in old)):
+        before = old[key] if key in old else None
+        after = new[key] if key in new else None
+        if before != after:
+            changes[key] = [before, after]
+    return changes
+
+
+def _dss_text(dss: int) -> str:
+    # The bit layout python-roborock reads the dock station status with
+    # (StatusV2.clear_water_box_status and the properties after it).
+    parts = (
+        ("clean water", (dss >> 2) & 3),
+        ("dirty water", (dss >> 4) & 3),
+        ("dust bag", (dss >> 6) & 3),
+        ("water filter", (dss >> 8) & 3),
+        ("cleaning fluid", (dss >> 10) & 3),
+        ("hatch door", (dss >> 12) & 7),
+        ("dock cooling fan", (dss >> 15) & 3),
+    )
+    return ", ".join(f"{name} {value}" for name, value in parts)
+
+
+def debug_value(key: str, value: Any) -> str:
+    """One status field's value, with what it means where that is known."""
+    if value is None:
+        return "not sent"
+    if key == "state" and isinstance(value, int):
+        return f"{state_label(value)} ({value})"
+    if key == "error_code" and isinstance(value, int):
+        error = error_of(value)
+        return "no error (0)" if error is None else f"{error.label} ({value})"
+    if key in _DEBUG_ENUMS and isinstance(value, int):
+        members = _DEBUG_ENUMS[key]._value2member_map_
+        return f"{members[value].name} ({value})" if value in members else f"unknown ({value})"
+    if key == "dry_status" and value in _DRY_STATUS:
+        return f"{_DRY_STATUS[value]} ({value})"
+    if key == "dss" and isinstance(value, int):
+        return f"{value} ({_dss_text(value)})"
+    if key == "rdt" and isinstance(value, int):
+        return f"{value} s"
+    return json.dumps(value)
+
+
+def debug_change_text(changes: Mapping[str, list[Any]]) -> str:
+    return "; ".join(f"{k}: {debug_value(k, a)} → {debug_value(k, b)}" for k, (a, b) in changes.items())
+
+
+def debug_push(dps: Mapping[RoborockDataProtocol, Any]) -> dict[str, Any]:
+    """A message the robot pushed (data point -> value), as recorded."""
+    values = {p.name.lower(): v for p, v in dps.items()}
+    text = "; ".join(f"{k}: {debug_value(_PUSH_AS_STATUS.get(k, k), v)}" for k, v in values.items())
+    return {"dps": values, "text": f"Robot pushed {text}"}
+
+
+# --------------------------------------------------------------------------
 # The backend
 # --------------------------------------------------------------------------
 
@@ -552,6 +652,9 @@ class _Robot:
     next_map: float = 0.0
     next_rooms: float = 0.0
     follow_ups: list[float] = field(default_factory=list)
+    #: While debugging: the last status recorded, to record only what changed.
+    debug_raw: dict[str, Any] | None = None
+    unsub_push: Callable[[], None] | None = None
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task[None] | None = None
     map_task: asyncio.Task[None] | None = None
@@ -571,6 +674,7 @@ class RoborockBackend(Backend):
         self._manager: DeviceManager | None = None
         self._robots: dict[str, _Robot] = {}
         self._watched = False
+        self._debug = False
         self._login_refused = False
         self._main: asyncio.Task[None] | None = None
         self._flush: asyncio.Task[None] | None = None
@@ -589,6 +693,10 @@ class RoborockBackend(Backend):
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        for robot in self._robots.values():
+            if robot.unsub_push is not None:
+                robot.unsub_push()
+                robot.unsub_push = None
         if self._manager is not None:
             await self._manager.close()
             self._manager = None
@@ -604,6 +712,15 @@ class RoborockBackend(Backend):
             # A robot that is not answering keeps its back-off: waking it
             # would only add a timeout before the page shows it offline.
             if robot.reachable and robot.next_status > now:
+                robot.next_status = now
+                robot.wake.set()
+
+    def set_debug(self, on: bool) -> None:
+        self._debug = on
+        now = asyncio.get_running_loop().time()
+        for robot in self._robots.values():
+            robot.debug_raw = None  # the first read records the whole status
+            if on and robot.reachable and robot.next_status > now:
                 robot.next_status = now
                 robot.wake.set()
 
@@ -675,6 +792,12 @@ class RoborockBackend(Backend):
         # The trait's mappings come from the device features, known only now
         # (the trait caches them on first use).
         robot.fan_codes = level_codes(robot.v1.status.fan_speed_mapping)
+        if robot.unsub_push is None:
+            # What the robot sends on its own (state, charging, drying...),
+            # through Roborock's cloud. PropertiesApi takes the same listener
+            # for its status trait; it is not public in 7.22.0, hence the
+            # private name. Called again on every reconnect, hence the guard.
+            robot.unsub_push = robot.v1._add_dps_listener(lambda dps: self._on_push(robot, dps))
         robot.next_status = asyncio.get_running_loop().time()
         robot.wake.set()
         self._schedule_flush()
@@ -700,6 +823,10 @@ class RoborockBackend(Backend):
         robot.task = asyncio.create_task(self._poll(robot), name=f"roborock-poll-{info.id}")
         robot.task.add_done_callback(_surface_crash)
         return robot
+
+    def _on_push(self, robot: _Robot, dps: dict[RoborockDataProtocol, Any]) -> None:
+        if self._debug:
+            self._sink_().robot_debug(robot.info.id, "push", debug_push(dps))
 
     def _on_unauthorized(self) -> None:
         # Called by the library's web API and MQTT session alike; both are on
@@ -764,7 +891,10 @@ class RoborockBackend(Backend):
         loop = asyncio.get_running_loop()
         if not robot.ready:
             robot.next_status = loop.time() + STATUS_FAILED_S
-            sink.robot_unreachable(robot.info.id, f"{robot.info.name} has not connected since the app started.")
+            reason = f"{robot.info.name} has not connected since the app started."
+            sink.robot_unreachable(robot.info.id, reason)
+            if self._debug:
+                sink.robot_debug(robot.info.id, "read_failed", {"text": reason})
             return
         status = robot.v1.status
         try:
@@ -775,6 +905,9 @@ class RoborockBackend(Backend):
             robot.next_status = loop.time() + STATUS_FAILED_S
             reason = "No answer." if isinstance(exc, TimeoutError) else str(exc)
             sink.robot_unreachable(robot.info.id, reason)
+            if self._debug:
+                text = f"Status read failed ({type(exc).__name__}): {reason}"
+                sink.robot_debug(robot.info.id, "read_failed", {"text": text})
             return
         raw = response[0] if isinstance(response, list) else response
         if not isinstance(raw, dict):
@@ -813,11 +946,26 @@ class RoborockBackend(Backend):
             robot.next_map = min(robot.next_map, now + MAP_ACTIVE_S)
         if was_moving and not moving:
             robot.next_map = now  # once more, where it stopped
-        fast = obs.activity in _ACTIVE or self._watched
-        robot.next_status = now + (STATUS_ACTIVE_S if fast else STATUS_IDLE_S)
+        if self._debug:
+            robot.next_status = now + STATUS_DEBUG_S
+            self._record_status(robot, debug_status(raw, local))
+        else:
+            fast = obs.activity in _ACTIVE or self._watched
+            robot.next_status = now + (STATUS_ACTIVE_S if fast else STATUS_IDLE_S)
         sink.robot_status(robot.info.id, obs)
         if not local:
             self._cloud_worked()
+
+    def _record_status(self, robot: _Robot, status: dict[str, Any]) -> None:
+        sink = self._sink_()
+        if robot.debug_raw is None:
+            fields = ", ".join(f"{k}: {debug_value(k, v)}" for k, v in status.items())
+            sink.robot_debug(robot.info.id, "status", {"status": status, "text": f"Full status: {fields}"})
+        else:
+            changes = debug_changes(robot.debug_raw, status)
+            if changes:
+                sink.robot_debug(robot.info.id, "change", {"changes": changes, "text": debug_change_text(changes)})
+        robot.debug_raw = status
 
     async def _read_rooms(self, robot: _Robot) -> None:
         loop = asyncio.get_running_loop()

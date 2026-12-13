@@ -167,6 +167,12 @@ class Sink(Protocol):
         """The account behind this backend stopped working (login expired),
         or works again (None)."""
 
+    def robot_debug(self, robot_id: str, kind: str, data: dict) -> None:
+        """While verbose debugging is on (Backend.set_debug): something the
+        robot reported, as raw as the backend has it. `kind` names what it is
+        ("status", "change", "push", "read_failed"); `data` is JSON-safe and
+        carries a "text" a person can read. See debuglog.py."""
+
 
 class Backend(ABC):
     """A source of robots."""
@@ -190,6 +196,12 @@ class Backend(ABC):
     def set_watched(self, watched: bool) -> None:
         """Whether anyone is looking (a UI is connected). Unwatched and with
         every robot docked, a backend should slow right down."""
+
+    @abstractmethod
+    def set_debug(self, on: bool) -> None:
+        """Verbose debugging on or off. While on, a backend reads its robots
+        often whatever they are doing and reports what it reads through
+        Sink.robot_debug."""
 
 
 # --------------------------------------------------------------------------

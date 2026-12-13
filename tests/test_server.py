@@ -246,6 +246,8 @@ ROUTES = [
     ("GET", "/api/schedules", None, "read"),
     ("GET", "/api/history", None, "read"),
     ("GET", "/api/stats", None, "read"),
+    ("GET", "/api/debug", None, "read"),
+    ("GET", "/api/debug/log.jsonl", None, "read"),
     ("POST", "/api/robots/r1/command", {"command": "locate"}, "control"),
     ("POST", "/api/schedules", {}, "control"),
     ("PUT", "/api/schedules/s_none", {}, "control"),
@@ -253,6 +255,7 @@ ROUTES = [
     ("POST", "/api/schedules/s_none/run", None, "control"),
     ("POST", "/api/logout", None, "session"),
     ("PUT", "/api/settings", {"tz": "UTC"}, "session"),
+    ("PUT", "/api/debug", {"on": False}, "session"),
     ("POST", "/api/password", {}, "session"),
     ("GET", "/api/users", None, "session"),
     ("POST", "/api/users", {}, "session"),
@@ -691,3 +694,37 @@ async def test_events_stream(env: Env) -> None:
         if env.hub.clients == 0:
             break
     assert env.hub.clients == 0
+
+
+# --------------------------------------------------------------------------
+# Verbose debugging
+# --------------------------------------------------------------------------
+
+
+async def test_debug_on_records_and_downloads(env: Env) -> None:
+    body = await (await env.call("GET", "/api/debug", "read")).json()
+    assert body == {"on": False, "since": None, "bytes": 0, "entries": []}
+    assert (await env.call("PUT", "/api/debug", "session", {"on": "yes"})).status == 400
+
+    assert (await env.call("PUT", "/api/debug", "session", {"on": True})).status == 200
+    assert env.backend.debug == [False, True]
+    state = await (await env.call("GET", "/api/state", "read")).json()
+    assert state["app"]["debug"] is True
+    env.hub.robot_debug("r1", "change", {"changes": {"state": [8, 2]}, "text": "state: 8 → 2"})
+
+    body = await (await env.call("GET", "/api/debug?limit=10", "read")).json()
+    assert body["on"] is True and body["since"] == NOW
+    assert [e["kind"] for e in body["entries"]] == ["change", "debug_on"]
+    assert body["entries"][0]["robot"] == "r1" and body["entries"][0]["changes"] == {"state": [8, 2]}
+
+    resp = await env.call("GET", "/api/debug/log.jsonl", "read")
+    assert resp.status == 200 and "attachment" in resp.headers["Content-Disposition"]
+    lines = [json.loads(line) for line in (await resp.text()).splitlines()]
+    assert [e["kind"] for e in lines] == ["debug_on", "change"]
+
+    assert (await env.call("PUT", "/api/debug", "session", {"on": False})).status == 200
+    assert env.backend.debug == [False, True, False]
+    env.hub.robot_debug("r1", "change", {"text": "late"})  # a read that was under way: dropped
+    body = await (await env.call("GET", "/api/debug", "read")).json()
+    assert body["on"] is False and [e["kind"] for e in body["entries"]] == ["debug_off", "change", "debug_on"]
+    assert (await env.call("GET", "/api/debug?limit=0", "read")).status == 400

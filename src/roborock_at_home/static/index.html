@@ -241,6 +241,16 @@ main{grid-area:main;min-height:0;position:relative}
 .sw-row span{display:grid}
 .sw-row b,.kv b,.tokbox b{font-weight:500}
 .sw-row small{color:var(--ink2);font-size:13px}
+.dbg{max-height:60vh;overflow:auto;border:1px solid var(--line);border-radius:9px;background:var(--sf);font-size:13px}
+.dbg>div{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;padding:7px 10px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.dbg>div:last-child{border-bottom:0}
+.dbg time{color:var(--ink2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.dbg small{grid-column:2;color:var(--ink2)}
+.dbg details{grid-column:2}
+.dbg details summary{min-height:0;padding:2px 0;font-size:13px}
+.dbg pre{margin:0;white-space:pre-wrap;font-size:12px}
+a.btn{text-decoration:none}
+.dbg .k-read_failed span{color:var(--wn)}
 .list{list-style:none;margin:0;padding:0;display:grid}
 .list li{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
 .list li:last-child{border-bottom:0}
@@ -401,7 +411,7 @@ dialog::backdrop{background:rgba(8,10,9,.45)}
   <section id="v-schedules" class="view page" hidden><div class="pg"><div class="pg-h"><h2>Schedules</h2><button class="btn pri" data-a="newSched" id="newSched"></button></div><div id="schedNote" class="note" hidden></div><div id="schedList" class="scs"></div></div></section>
   <section id="v-activity" class="view page" hidden><div class="pg"><h2>Activity</h2><div id="hist" class="tl"></div></div></section>
   <section id="v-settings" class="view page" hidden><div class="pg"><h2>Settings</h2><div class="sets">
-   <div class="set" id="s-acct"></div><div class="set" id="s-look"></div><div class="set" id="s-tz"></div><div class="set" id="s-remote"></div><div class="set" id="s-people"></div><div class="set" id="s-tokens"></div><div class="set" id="s-pw"></div><div class="set" id="s-about"></div>
+   <div class="set" id="s-acct"></div><div class="set" id="s-look"></div><div class="set" id="s-tz"></div><div class="set" id="s-remote"></div><div class="set" id="s-people"></div><div class="set" id="s-tokens"></div><div class="set" id="s-pw"></div><div class="set" id="s-debug"></div><div class="set" id="s-about"></div>
   </div></div></section>
  </main>
 </div>
@@ -445,6 +455,7 @@ const need = (o, k) => { if (!(k in o)) throw new Error(`Unknown value ${k}`); r
 
 // ---------- Words and times ----------
 const TF = new Intl.DateTimeFormat(undefined, {hour: 'numeric', minute: '2-digit'});
+const TFS = new Intl.DateTimeFormat(undefined, {hour: 'numeric', minute: '2-digit', second: '2-digit'});
 const WD = new Intl.DateTimeFormat(undefined, {weekday: 'short'});
 const DF = new Intl.DateTimeFormat(undefined, {day: 'numeric', month: 'short'});
 const DAYN = [...Array(7)].map((_, i) => WD.format(new Date(2024, 0, 1 + i)));  // 2024-01-01 is a Monday
@@ -465,7 +476,7 @@ const actWord = r => r.activity === 'docked' && r.charging ? 'Charging' : need(A
 // ---------- State ----------
 const S = {app: null, robots: new Map(), order: [], schedules: [], hist: null, sel: null, view: 'robot', rsel: new Map(),
  repeat: 1, pend: new Map(), evn: new Map(), es: null, back: 1000, out: false, tzTried: false, acct: {step: 'email', email: ''},
- tokens: null, newTok: null, users: null, me: null, stats: null, live: false, cachedBoot: false};
+ tokens: null, dbg: null, newTok: null, users: null, me: null, stats: null, live: false, cachedBoot: false};
 const VIEWS = ['robot', 'schedules', 'activity', 'settings'];
 // localStorage can be missing or throw (private mode, blocked storage); the page works without it.
 const store = {
@@ -1373,8 +1384,33 @@ function renderSettings() {
   (S.tokens && S.tokens.length ? `<ul class="list">${S.tokens.map(k => `<li><div><b>${esc(k.name)}</b><small>${k.scope === 'control' ? 'Control' : 'Read only'} · made ${esc(DF.format(k.created * 1000))} · ${k.last_used ? 'used ' + esc(ago(k.last_used)) : 'never used'}</small></div><button class="btn icb ghost danger" data-a="delTok" data-v="${esc(k.id)}" aria-label="Delete ${esc(k.name)}">${ic('trash')}</button></li>`).join('')}</ul>` : '') +
   `<details${S.tokens && !S.tokens.length ? ' open' : ''}><summary>Create a token</summary><form data-f="token" class="stack"><input class="in" name="name" required maxlength="60" placeholder="Name, for example Home Assistant" aria-label="Token name" autocomplete="off">${seg('scope', [['read', 'Read only'], ['control', 'Read and control']], S.tokScope || 'control')}<p class="err"></p><div><button class="btn pri">Create token</button></div></form></details>`);
  setH($('s-pw'), `<h3>Your password</h3><form data-f="pw" class="stack"><input type="text" name="username" autocomplete="username" value="${esc(S.me || '')}" hidden><input class="in" type="password" name="current" required autocomplete="current-password" placeholder="Current password" aria-label="Current password"><input class="in" type="password" name="new" required minlength="8" autocomplete="new-password" placeholder="New password, at least 8 characters" aria-label="New password"><p class="err"></p><div><button class="btn">Change password</button></div></form>`);
+ setH($('s-debug'), debugHTML());
  const st = S.stats;
  setH($('s-about'), `<h3>About</h3><p>Roborock at Home ${esc(app.version)}</p>${st ? `<p class="muted small num">Using ${st.rss_mb.toFixed(1)} MB of memory · running for ${esc(dur(st.uptime_s))} · ${plural(st.clients, 'page')} open</p>` : ''}<div class="row" style="justify-content:space-between;flex-wrap:wrap;margin-top:6px"><span class="muted">${S.me ? `Signed in as <b style="color:var(--ink)">${esc(S.me)}</b>` : ''}</span><button class="btn" data-a="signout">${ic('out')}Sign out</button></div>`);
+}
+const mb = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} kB` : `${(n / 1e6).toFixed(1)} MB`;
+function debugHTML() {
+ const on = S.app.debug, d = S.dbg;
+ let out = `<h3>Verbose debugging</h3><p class="muted">While this is on, the app reads every robot every 2 seconds, whatever it is doing, and records everything the robot and its dock report, so you can see afterwards exactly what happened before a problem. It stays on, even through restarts, until you turn it off.</p>` +
+  `<label class="row sw-row"><span><b>Record everything</b><small>${on && d && d.since ? `On since ${esc(when(d.since))}` : on ? 'On' : 'Off'}</small></span><input type="checkbox" role="switch" data-ch="debug" ${on ? 'checked' : ''} ${S.app.demo ? 'disabled' : ''}></label>`;
+ if (!d) return out;
+ out += `<div class="row" style="flex-wrap:wrap"><a class="btn" href="/api/debug/log.jsonl" download>Download the log</a><button class="btn" data-a="dbgLoad">Refresh</button><span class="muted small num">${d.bytes ? `${mb(d.bytes)} recorded` : 'Nothing recorded yet'}</span></div>`;
+ if (!d.entries.length) return out;
+ let last = '', rows = '';
+ for (const e of d.entries) {
+  const dd = day(Math.floor(e.ts));
+  if (dd !== last) { rows += `<div><b style="grid-column:1/-1">${esc(dd)}</b></div>`; last = dd; }
+  const r = e.robot && S.robots.get(e.robot);
+  const raw = e.kind === 'status' ? e.status : e.kind === 'change' ? e.changes : e.kind === 'push' ? e.dps : null;
+  rows += `<div class="k-${esc(e.kind)}"><time>${esc(TFS.format(e.ts * 1000))}</time><span>${esc(e.text)}</span>` +
+   (r && S.order.length > 1 ? `<small>${esc(r.name)}</small>` : '') +
+   (raw ? `<details><summary>Raw</summary><pre class="mono">${esc(JSON.stringify(raw, null, e.kind === 'status' ? 1 : 0))}</pre></details>` : '') + '</div>';
+ }
+ return out + `<p class="muted small">The last ${d.entries.length} entries, newest first. The download has the whole log.</p><div class="dbg">${rows}</div>`;
+}
+async function loadDebug() {
+ const d = await run(null, () => api('GET', '/api/debug?limit=300'));
+ if (d) { S.dbg = d; renderSettings(); }
 }
 function setLook(t) {
  look(t);
@@ -1392,7 +1428,7 @@ async function whoami() {
 }
 async function openSettings() {
  renderSettings();
- const [tk, us, st] = await Promise.all([run(null, () => api('GET', '/api/tokens')), run(null, () => api('GET', '/api/users')), run(null, () => api('GET', '/api/stats')), whoami()]);
+ const [tk, us, st] = await Promise.all([run(null, () => api('GET', '/api/tokens')), run(null, () => api('GET', '/api/users')), run(null, () => api('GET', '/api/stats')), whoami(), loadDebug()]);
  if (tk) S.tokens = tk;
  if (us) S.users = us;
  if (st) S.stats = st;
@@ -1565,6 +1601,7 @@ const ACT = {
   await run(null, async () => { await api('DELETE', `/api/users/${encodeURIComponent(name)}`); S.users = S.users.filter(u => u.name !== name); renderSettings(); });
  },
  signout: b => run(b, async () => { await api('POST', '/api/logout'); signedOut(); }),
+ dbgLoad: b => run(b, loadDebug),
 };
 document.addEventListener('click', e => {
  const b = e.target.closest('[data-a]');
@@ -1589,6 +1626,7 @@ document.addEventListener('change', e => {
  const t = e.target, k = t.dataset && t.dataset.ch;
  if (k === 'schedOn') schedOn(t);
  if (k === 'quick') run(null, () => api('PUT', '/api/tunnel', {mode: t.checked ? 'quick' : 'off'})).then(() => renderSettings());
+ if (k === 'debug') run(null, () => api('PUT', '/api/debug', {on: t.checked})).then(loadDebug);
 });
 const FORMS = {
  code: async (f, btn, err) => {
