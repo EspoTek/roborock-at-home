@@ -229,6 +229,24 @@ def _only(body: dict, allowed: set[str]) -> None:
             raise bad(f"Unknown field {key!r}.")
 
 
+async def _send_files(request: web.Request, files: list[Path], content_type: str, name: str) -> web.StreamResponse:
+    """The files one after the other, as one download."""
+    response = web.StreamResponse(
+        headers={
+            "Content-Type": content_type,
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "Cache-Control": "no-store",
+        }
+    )
+    await response.prepare(request)
+    for path in files:
+        with open(path, "rb") as f:
+            while chunk := await asyncio.to_thread(f.read, 2**20):
+                await response.write(chunk)
+    await response.write_eof()
+    return response
+
+
 class Server:
     def __init__(
         self,
@@ -612,32 +630,27 @@ class Server:
     @api("read")
     async def debug(self, request: web.Request, who: Who | None) -> web.Response:
         raw = request.query.get("limit", "200")  # optional, documented default
-        if not raw.isdigit() or not 1 <= int(raw) <= 2000:
-            raise bad("'limit' is a number from 1 to 2000.")
+        if not raw.isdigit() or not 1 <= int(raw) <= 5000:
+            raise bad("'limit' is a number from 1 to 5000.")
         log = self.hub.debug
         entries = await log.tail(int(raw))
         size = await asyncio.to_thread(log.size)
-        return json_response(dumps({"on": log.on, "since": log.since, "bytes": size, "entries": entries}))
+        library = await asyncio.to_thread(log.library_size)
+        return json_response(
+            dumps({"on": log.on, "since": log.since, "bytes": size, "library_bytes": library, "entries": entries})
+        )
 
     @api("read")
     async def debug_download(self, request: web.Request, who: Who | None) -> web.StreamResponse:
         log = self.hub.debug
         await log.flush()
         files = await asyncio.to_thread(log.files)
-        response = web.StreamResponse(
-            headers={
-                "Content-Type": "application/x-ndjson",
-                "Content-Disposition": 'attachment; filename="roborock-debug.jsonl"',
-                "Cache-Control": "no-store",
-            }
-        )
-        await response.prepare(request)
-        for path in files:
-            with open(path, "rb") as f:
-                while chunk := await asyncio.to_thread(f.read, 2**20):
-                    await response.write(chunk)
-        await response.write_eof()
-        return response
+        return await _send_files(request, files, "application/x-ndjson", "roborock-debug.jsonl")
+
+    @api("read")
+    async def debug_library_download(self, request: web.Request, who: Who | None) -> web.StreamResponse:
+        files = await asyncio.to_thread(self.hub.debug.library_files)
+        return await _send_files(request, files, "text/plain; charset=utf-8", "roborock-library.log")
 
     @api("all", session_only=True)
     async def debug_set(self, request: web.Request, who: Who | None) -> web.Response:
@@ -867,6 +880,7 @@ def create_app(
     r.add_get("/api/debug", server.debug)
     r.add_put("/api/debug", server.debug_set)
     r.add_get("/api/debug/log.jsonl", server.debug_download)
+    r.add_get("/api/debug/library.log", server.debug_library_download)
     r.add_put("/api/me", server.me)
     r.add_post("/api/password", server.password)
     r.add_get("/api/users", server.users)

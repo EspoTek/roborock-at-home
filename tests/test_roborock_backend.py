@@ -710,3 +710,44 @@ async def test_without_debug_nothing_is_recorded(tmp_path: pathlib.Path) -> None
     await backend._read_status(robot)
     assert [kind for kind, _ in sink.events] == ["status"]
     assert robot.debug_raw is None
+
+
+class ExtrasChannel:
+    """Answers the debug extras: a summary with two records, one command the
+    robot does not support, and the rest echoed back."""
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[Any, Any]] = []
+        self.consumables = {"main_brush_work_time": 100}
+
+    async def send_command(self, method: Any, params: Any = None) -> Any:
+        self.sent.append((method, params))
+        if method == RoborockCommand.GET_DOCK_INFO:
+            raise RoborockException("unknown_method")
+        if method == RoborockCommand.GET_CLEAN_SUMMARY:
+            return {"clean_time": 10, "clean_area": 20, "clean_count": 2, "records": [1797000000, 1797100000]}
+        if method == RoborockCommand.GET_CLEAN_RECORD:
+            return [{"begin": params[0], "end": params[0] + 60, "finish_reason": 56}]
+        if method == RoborockCommand.GET_CONSUMABLE:
+            return [dict(self.consumables)]
+        return [{"method": str(method)}]
+
+
+async def test_debug_extras_recorded_once_then_on_change(tmp_path: pathlib.Path) -> None:
+    backend, sink, robot, _ = _backend(tmp_path)
+    channel = ExtrasChannel()
+    robot.v1.status.rpc_channel = channel
+    backend.set_debug(True)
+    await backend._read_extras(robot)
+    extras = {d["name"]: d for kind, (k, d) in sink.events if k == "extra"}
+    assert set(extras) == {name for name, _ in rb.DEBUG_EXTRAS} | {"last clean record"}
+    assert extras["dock info"]["error"].startswith("RoborockException")
+    assert extras["last clean record"]["answer"][0]["begin"] == 1797100000  # the newest
+    assert (RoborockCommand.GET_CLEAN_RECORD, [1797100000]) in channel.sent
+    sink.events.clear()
+    await backend._read_extras(robot)
+    assert sink.events == []  # nothing changed
+    channel.consumables["main_brush_work_time"] = 160
+    await backend._read_extras(robot)
+    [(_, (_, changed))] = sink.events
+    assert changed["name"] == "consumables" and changed["text"].startswith("Consumables changed to")

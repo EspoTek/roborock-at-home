@@ -248,6 +248,7 @@ ROUTES = [
     ("GET", "/api/stats", None, "read"),
     ("GET", "/api/debug", None, "read"),
     ("GET", "/api/debug/log.jsonl", None, "read"),
+    ("GET", "/api/debug/library.log", None, "read"),
     ("POST", "/api/robots/r1/command", {"command": "locate"}, "control"),
     ("POST", "/api/schedules", {}, "control"),
     ("PUT", "/api/schedules/s_none", {}, "control"),
@@ -717,7 +718,7 @@ async def test_events_stream(env: Env) -> None:
 
 async def test_debug_on_records_and_downloads(env: Env) -> None:
     body = await (await env.call("GET", "/api/debug", "read")).json()
-    assert body == {"on": False, "since": None, "bytes": 0, "entries": []}
+    assert body == {"on": False, "since": None, "bytes": 0, "library_bytes": 0, "entries": []}
     assert (await env.call("PUT", "/api/debug", "session", {"on": "yes"})).status == 400
 
     assert (await env.call("PUT", "/api/debug", "session", {"on": True})).status == 200
@@ -735,6 +736,12 @@ async def test_debug_on_records_and_downloads(env: Env) -> None:
     assert resp.status == 200 and "attachment" in resp.headers["Content-Disposition"]
     lines = [json.loads(line) for line in (await resp.text()).splitlines()]
     assert [e["kind"] for e in lines] == ["debug_on", "change"]
+    import logging
+
+    logging.getLogger("roborock").debug("a library line")
+    await asyncio.sleep(0.05)  # the listener thread writes it
+    resp = await env.call("GET", "/api/debug/library.log", "read")
+    assert resp.status == 200 and "a library line" in await resp.text()
 
     assert (await env.call("PUT", "/api/debug", "session", {"on": False})).status == 200
     assert env.backend.debug == [False, True, False]

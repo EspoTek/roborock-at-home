@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,7 @@ async def test_on_off_survives_a_restart(tmp_path: Path) -> None:
     log.load()
     assert not log.on
     await log.set_on(True)
+    await log.stop()  # the app stopping
     again = DebugLog(tmp_path, clock)
     again.load()
     assert again.on and again.since == clock.now
@@ -61,3 +63,29 @@ async def test_rotates_past_the_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert log.size() <= 2 * 300 + 100
     assert [e["text"] for e in await log.tail(1)] == ["entry 19"]
     assert [p.name for p in log.files()] == ["debug.jsonl.1", "debug.jsonl"]
+
+
+async def test_library_debug_log_only_while_on(tmp_path: Path) -> None:
+    log = DebugLog(tmp_path, Clock())
+    lib = logging.getLogger("roborock.devices.device")
+    await log.set_on(True)
+    lib.debug("Received message from device: %s", "hello")
+    logging.getLogger("roborock_at_home.hub").debug("ours too")
+    await log.set_on(False)
+    lib.debug("after: not recorded")
+    text = (tmp_path / "debug-library.log").read_text()
+    assert "DEBUG roborock.devices.device: Received message from device: hello" in text
+    assert "ours too" in text and "after" not in text
+    assert logging.getLogger("roborock").level == logging.NOTSET  # put back
+    assert log.library_files() == [tmp_path / "debug-library.log"] and log.library_size() == len(text.encode())
+
+
+async def test_library_log_resumes_after_a_restart(tmp_path: Path) -> None:
+    log = DebugLog(tmp_path, Clock())
+    await log.set_on(True)
+    await log.stop()
+    again = DebugLog(tmp_path, Clock())
+    again.load()
+    logging.getLogger("roborock").debug("after restart")
+    await again.stop()
+    assert "after restart" in (tmp_path / "debug-library.log").read_text()

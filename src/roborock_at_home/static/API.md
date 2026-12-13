@@ -307,19 +307,25 @@ Newest first, at most 200 kept.
 For tracing what a robot or its dock did. While it is on, the app reads every
 robot's status every 2 seconds whatever it is doing, and records the robot's
 full raw status once, then each field that changes, each message the robot
-pushes on its own, and each read that fails. It stays on across restarts
-until turned off. The log is kept in the data directory and rotated at 20 MB,
-so it takes at most 40 MB.
+pushes on its own, and each read that fails. Once a minute it also reads the
+dock and robot extras (dryer setting, dock info, wash towel mode, smart wash
+params, dust collection mode, consumables, network info, clean summary and
+the newest clean record) and records each when it changes. Beside that, the
+full DEBUG log of python-roborock and of this app (every message to and from
+a robot) goes to a separate text file. It stays on across restarts until
+turned off. The event log is rotated at 50 MB (at most 100 MB), the library
+log at 100 MB with four old files kept (at most 500 MB).
 
 ### `GET /api/debug?limit=200`   (scope `read`)
 
-The newest entries first, at most 2000.
+The newest entries first, at most 5000.
 
 ```json
 {
   "on": true,
   "since": 1797156000.0,
   "bytes": 48213,
+  "library_bytes": 9310772,
   "entries": [
     {"ts": 1797156384.12, "robot": "b3f1c2d4e5", "kind": "change",
      "changes": {"state": [8, 2], "charge_status": [1, 0]},
@@ -331,12 +337,16 @@ The newest entries first, at most 2000.
 `kind`: `status` (the whole raw status, in `status`, as the robot sent it
 plus `_link`: `local` or `cloud`), `change` (`changes`: field → `[before,
 after]`, `null` where the robot did not send the field), `push` (`dps`: what
-the robot pushed), `read_failed`, and `debug_on` / `debug_off` (with `robot`
+the robot pushed), `extra` (`name`, and `answer` or `error`), `read_failed`, and `debug_on` / `debug_off` (with `robot`
 `null`). Every entry has a `text` to read.
 
 ### `GET /api/debug/log.jsonl`   (scope `read`)
 
 The whole log as a download, one entry per line, oldest first.
+
+### `GET /api/debug/library.log`   (scope `read`)
+
+The library log as a download, plain text, oldest first.
 
 Turning it on and off is `PUT /api/debug` (session only, below).
 

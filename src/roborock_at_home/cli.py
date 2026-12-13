@@ -428,6 +428,11 @@ def main(argv: list[str] | None = None) -> None:
         level=logging.INFO if verbose else logging.WARNING,
         format="%(levelname)s %(name)s: %(message)s",
     )
+    # Verbose debugging turns the library's loggers down to DEBUG for its own
+    # file (debuglog.py). A record a logger lets through also reaches these
+    # handlers, which would otherwise print it whatever the root level is.
+    for handler in logging.root.handlers:
+        handler.setLevel(logging.root.level)
     try:
         if args.command == "init":
             init(data_dir)

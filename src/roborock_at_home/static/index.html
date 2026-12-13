@@ -1545,25 +1545,25 @@ function renderSettings() {
 const mb = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} kB` : `${(n / 1e6).toFixed(1)} MB`;
 function debugHTML() {
  const on = S.app.debug, d = S.dbg;
- let out = `<h3>Verbose debugging</h3><p class="muted">While this is on, the app reads every robot every 2 seconds, whatever it is doing, and records everything the robot and its dock report, so you can see afterwards exactly what happened before a problem. It stays on, even through restarts, until you turn it off.</p>` +
+ let out = `<h3>Verbose debugging</h3><p class="muted">While this is on, the app reads every robot every 2 seconds, whatever it is doing, and records everything the robot and its dock report, so you can see afterwards exactly what happened before a problem. Once a minute it also reads the dock and robot settings, consumables, Wi-Fi and the last clean record. The library log beside it has every message sent to and from the robots. It stays on, even through restarts, until you turn it off.</p>` +
   `<label class="row sw-row"><span><b>Record everything</b><small>${on && d && d.since ? `On since ${esc(when(d.since))}` : on ? 'On' : 'Off'}</small></span><input type="checkbox" role="switch" data-ch="debug" ${on ? 'checked' : ''} ${S.app.demo ? 'disabled' : ''}></label>`;
  if (!d) return out;
- out += `<div class="row" style="flex-wrap:wrap"><a class="btn" href="/api/debug/log.jsonl" download>Download the log</a><button class="btn" data-a="dbgLoad">Refresh</button><span class="muted small num">${d.bytes ? `${mb(d.bytes)} recorded` : 'Nothing recorded yet'}</span></div>`;
+ out += `<div class="row" style="flex-wrap:wrap"><a class="btn" href="/api/debug/log.jsonl" download>Download the log</a><a class="btn" href="/api/debug/library.log" download>Download the library log</a><button class="btn" data-a="dbgLoad">Refresh</button><span class="muted small num">${d.bytes ? `${mb(d.bytes)} recorded, library log ${mb(d.library_bytes)}` : 'Nothing recorded yet'}</span></div>`;
  if (!d.entries.length) return out;
  let last = '', rows = '';
  for (const e of d.entries) {
   const dd = day(Math.floor(e.ts));
   if (dd !== last) { rows += `<div><b style="grid-column:1/-1">${esc(dd)}</b></div>`; last = dd; }
   const r = e.robot && S.robots.get(e.robot);
-  const raw = e.kind === 'status' ? e.status : e.kind === 'change' ? e.changes : e.kind === 'push' ? e.dps : null;
+  const raw = e.kind === 'status' ? e.status : e.kind === 'change' ? e.changes : e.kind === 'push' ? e.dps : e.kind === 'extra' ? ('answer' in e ? e.answer : e.error) : null;
   rows += `<div class="k-${esc(e.kind)}"><time>${esc(TFS.format(e.ts * 1000))}</time><span>${esc(e.text)}</span>` +
    (r && S.order.length > 1 ? `<small>${esc(r.name)}</small>` : '') +
-   (raw ? `<details><summary>Raw</summary><pre class="mono">${esc(JSON.stringify(raw, null, e.kind === 'status' ? 1 : 0))}</pre></details>` : '') + '</div>';
+   (raw ? `<details><summary>Raw</summary><pre class="mono">${esc(JSON.stringify(raw, null, e.kind === 'status' || e.kind === 'extra' ? 1 : 0))}</pre></details>` : '') + '</div>';
  }
  return out + `<p class="muted small">The last ${d.entries.length} entries, newest first. The download has the whole log.</p><div class="dbg">${rows}</div>`;
 }
 async function loadDebug() {
- const d = await run(null, () => api('GET', '/api/debug?limit=300'));
+ const d = await run(null, () => api('GET', '/api/debug?limit=5000'));
  if (d) { S.dbg = d; renderSettings(); }
 }
 function setLook(t) {

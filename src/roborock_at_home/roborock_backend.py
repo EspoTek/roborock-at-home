@@ -38,7 +38,7 @@ from typing import Any
 
 import aiohttp
 from roborock.const import NO_MAP
-from roborock.data import UserData, get_water_slide_mode_name
+from roborock.data import CleanSummary, UserData, get_water_slide_mode_name
 from roborock.data.v1.v1_code_mappings import (
     RoborockChargeStatus,
     RoborockDockErrorCode,
@@ -51,6 +51,7 @@ from roborock.devices.cache import Cache, CacheData
 from roborock.devices.device import RoborockDevice
 from roborock.devices.device_manager import DeviceManager, UserParams, create_device_manager
 from roborock.devices.traits.v1 import PropertiesApi
+from roborock.devices.traits.v1.clean_summary import CleanSummaryTrait
 from roborock.exceptions import (
     RoborockAccountDoesNotExist,
     RoborockConnectionException,
@@ -100,6 +101,11 @@ COMMAND_FOLLOW_UP_S = (0.0, 2.0, 6.0)
 #: Status while verbose debugging is on, whatever the robot is doing: a dock
 #: cycle can change state within seconds, and the log should catch each step.
 STATUS_DEBUG_S = 2.0
+#: While debugging, everything else a robot and its dock answer is read this
+#: often (`DEBUG_EXTRAS`) and recorded when it changes.
+EXTRAS_DEBUG_S = 60.0
+#: Cap on each of those reads.
+EXTRAS_TIMEOUT_S = 8.0
 #: Cap on a command. Long enough for the library to try the LAN and then the
 #: cloud (10 s each), so a robot whose LAN link died quietly is still reached.
 COMMAND_TIMEOUT_S = 21.0
@@ -525,6 +531,22 @@ _DRY_STATUS = {0: "not drying", 1: "drying"}
 _PUSH_AS_STATUS = {"drying_status": "dry_status"}
 
 
+#: What else is read while debugging, by the name it is recorded under. A
+#: robot that does not support one answers with an error, which is recorded
+#: like any other answer (once, then only if it changes). After the clean
+#: summary, the newest clean record is read too ("last clean record").
+DEBUG_EXTRAS: tuple[tuple[str, RoborockCommand], ...] = (
+    ("dryer setting", RoborockCommand.APP_GET_DRYER_SETTING),
+    ("dock info", RoborockCommand.GET_DOCK_INFO),
+    ("wash towel mode", RoborockCommand.GET_WASH_TOWEL_MODE),
+    ("smart wash params", RoborockCommand.GET_SMART_WASH_PARAMS),
+    ("dust collection mode", RoborockCommand.GET_DUST_COLLECTION_MODE),
+    ("consumables", RoborockCommand.GET_CONSUMABLE),
+    ("network info", RoborockCommand.GET_NETWORK_INFO),
+    ("clean summary", RoborockCommand.GET_CLEAN_SUMMARY),
+)
+
+
 def debug_status(raw: Mapping[str, Any], local: bool) -> dict[str, Any]:
     """A GET_STATUS answer as recorded: every field the robot sent but the
     message counter, and how the read travelled."""
@@ -663,6 +685,10 @@ class _Robot:
     follow_ups: list[float] = field(default_factory=list)
     #: While debugging: the last status recorded, to record only what changed.
     debug_raw: dict[str, Any] | None = None
+    #: While debugging: the last answer recorded for each of DEBUG_EXTRAS.
+    debug_extras: dict[str, Any] = field(default_factory=dict)
+    next_extras: float = 0.0
+    extras_task: asyncio.Task[None] | None = None
     unsub_push: Callable[[], None] | None = None
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task[None] | None = None
@@ -698,7 +724,7 @@ class RoborockBackend(Backend):
     async def stop(self) -> None:
         tasks = [t for t in (self._main, self._flush) if t is not None]
         for robot in self._robots.values():
-            tasks.extend(t for t in (robot.task, robot.map_task) if t is not None)
+            tasks.extend(t for t in (robot.task, robot.map_task, robot.extras_task) if t is not None)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -729,6 +755,8 @@ class RoborockBackend(Backend):
         now = asyncio.get_running_loop().time()
         for robot in self._robots.values():
             robot.debug_raw = None  # the first read records the whole status
+            robot.debug_extras = {}
+            robot.next_extras = now
             if on and robot.reachable and robot.next_status > now:
                 robot.next_status = now
                 robot.wake.set()
@@ -881,11 +909,19 @@ class RoborockBackend(Backend):
                     robot.next_map = now + (MAP_ACTIVE_S if robot.activity in _MOVING else MAP_IDLE_S)
                     robot.map_task = asyncio.create_task(self._read_map(robot), name=f"roborock-map-{robot.info.id}")
                     robot.map_task.add_done_callback(_surface_crash)
+                if self._debug and robot.next_extras <= now and not _running(robot.extras_task):
+                    robot.next_extras = now + EXTRAS_DEBUG_S
+                    robot.extras_task = asyncio.create_task(
+                        self._read_extras(robot), name=f"roborock-extras-{robot.info.id}"
+                    )
+                    robot.extras_task.add_done_callback(_surface_crash)
             due = [robot.next_status, *robot.follow_ups[:1]]
             if robot.reachable:
                 due.append(robot.next_rooms)
                 if not _running(robot.map_task):  # else its end wakes us
                     due.append(robot.next_map)
+                if self._debug and not _running(robot.extras_task):
+                    due.append(robot.next_extras)
             robot.wake.clear()
             delay = min(due) - loop.time()
             if delay > 0:
@@ -976,6 +1012,34 @@ class RoborockBackend(Backend):
                 sink.robot_debug(robot.info.id, "change", {"changes": changes, "text": debug_change_text(changes)})
         robot.debug_raw = status
 
+    async def _read_extras(self, robot: _Robot) -> None:
+        channel = robot.v1.status.rpc_channel
+        for name, method in DEBUG_EXTRAS:
+            answer = await _debug_call(channel, method, None)
+            self._record_extra(robot, name, answer)
+            if method == RoborockCommand.GET_CLEAN_SUMMARY and "answer" in answer:
+                # Read the record ids as python-roborock does; a firmware's
+                # summary comes as a list or as a dict.
+                summary = CleanSummaryTrait.converter.convert(answer["answer"])
+                if not isinstance(summary, CleanSummary):
+                    raise TypeError(f"clean summary parsed as {type(summary).__name__}")
+                records = summary.records
+                if records:
+                    last = await _debug_call(channel, RoborockCommand.GET_CLEAN_RECORD, [max(records)])
+                    self._record_extra(robot, "last clean record", last)
+
+    def _record_extra(self, robot: _Robot, name: str, answer: dict[str, Any]) -> None:
+        if not self._debug:
+            return
+        first = name not in robot.debug_extras
+        if not first and robot.debug_extras[name] == answer:
+            return
+        robot.debug_extras[name] = answer
+        verb = "is" if first else "changed to"
+        shown = answer["answer"] if "answer" in answer else f"error: {answer['error']}"
+        text = f"{name[:1].upper()}{name[1:]} {verb} {json.dumps(shown) if 'answer' in answer else shown}"
+        self._sink_().robot_debug(robot.info.id, "extra", {"name": name, **answer, "text": text})
+
     async def _read_rooms(self, robot: _Robot) -> None:
         loop = asyncio.get_running_loop()
         trait = robot.v1.rooms
@@ -1014,6 +1078,19 @@ class RoborockBackend(Backend):
             raise RoborockException(f"GET_MAP_V1 answered {type(raw).__name__}, not bytes")
         self._sink_().robot_map(robot.info.id, raw)
         self._cloud_worked()
+
+
+async def _debug_call(channel: Any, method: RoborockCommand, params: list[Any] | None) -> dict[str, Any]:
+    """One extra read for the debug log: {"answer": <what the robot sent>}, or
+    {"error": "..."} when it refused or did not answer, which is worth
+    recording too."""
+    try:
+        async with asyncio.timeout(EXTRAS_TIMEOUT_S):
+            return {"answer": await channel.send_command(method, params=params)}
+    except TimeoutError:
+        return {"error": "no answer"}
+    except RoborockException as exc:
+        return {"error": f"{type(exc).__name__}: {exc}"}
 
 
 def _running(task: asyncio.Task[Any] | None) -> bool:
